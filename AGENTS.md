@@ -19,8 +19,9 @@ Telnet client **and** server library for .NET 11 (C# 15).
 ## Hard rules
 
 - When a test fails, don't blindly fix the test. First ascertain the source of truth for the correct behavior. The source of truth is usually the telnetlib3 source code. Tests should assert correct logic according to sources of truth. If there is a conflict regarding what is correct, don't decide on your own, ask the user and present a detailed analysis.
-- NEVER run git commands (no `git status`, `git diff`, `git log`, `git add`,
-`git commit`, etc.). If you need repo state, ask the user.
+- Run Git commands only when the user explicitly requests a Git operation.
+  Such a request authorizes the Git commands needed to complete that operation.
+  If you need repository state for other work, ask the user.
 - ALWAYS use a timeout for every shell command to avoid hangs. Use the `bash` tool's `timeout` param (ms) for every call plus shell-level `timeout 15 dotnet build`, `dotnet test` with `timeout:180000` for the full suite. Never run unbounded `bash`/`dotnet` without a timeout.
 - NEVER reference audits in code or test comments (no finding IDs, no "audit-ordered" language). Audits are private documents; this repo is public code. Justify changes with plain technical reasons instead.
 - NEVER reference the "owner" (or yourself) in code or test comments — no diary entries or decision logs. Comments explain what the code does and why it must be that way (technical reason). Provenance belongs in the commit message, not the source.
