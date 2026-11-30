@@ -127,15 +127,15 @@ public partial class ServerSession
     /// <c>IS</c>). Later spontaneous INFO updates also land in
     /// <see cref="ClientEnvironment"/>. Returns the variables known when
     /// the answer arrives or the timeout elapses.
-    /// Long type lists are split into size-limited SB frames (at most
-    /// <see cref="MaxEnvironBatchBytes"/> type bytes each) so peers with
-    /// small subnegotiation buffers are not overflowed.
+    /// Long payloads are split at complete entry boundaries, with up to
+    /// <see cref="MaxEnvironBatchBytes"/> encoded entry bytes per frame.
     /// </summary>
     /// <param name="timeout">The maximum time to wait for the answer.</param>
-    /// <param name="types">The requested type bytes (VAR/USERVAR); null or
-    /// empty requests the defaults (well-known variables, then user
-    /// variables).</param>
+    /// <param name="types">The SEND payload after the SEND byte. Use VAR or
+    /// USERVAR followed by an optional escaped name. Null or empty requests
+    /// the defaults.</param>
     /// <param name="cancellationToken">A token to cancel the wait.</param>
+    /// <exception cref="ArgumentException">An entry exceeds the ENVIRON frame budget.</exception>
     public async Task<IReadOnlyDictionary<string, string>> RequestEnvironmentAsync(TimeSpan timeout, byte[]? types = null, CancellationToken cancellationToken = default)
     {
         if (!Negotiation.IsEnabledByPeer((int)Options.OldEnvironment))
@@ -144,6 +144,7 @@ public partial class ServerSession
             return new Dictionary<string, string>(StringComparer.Ordinal);
         }
 
+        var batches = BuildEnvironmentBatches(types);
         bool preSatisfied;
         using (await AcquireWireForRequestAsync(cancellationToken).ConfigureAwait(false))
         {
@@ -156,16 +157,29 @@ public partial class ServerSession
             }
         }
 
-        await SendEnvironmentBatchesAsync(Options.OldEnvironment, types ?? [], cancellationToken).ConfigureAwait(false);
-        if (!preSatisfied)
+        try
         {
-            await PollForResponseAsync(IsEnvironmentDone, timeout, cancellationToken).ConfigureAwait(false);
-        }
+            foreach (byte[] batch in batches)
+            {
+                await SendSbAsync(Options.OldEnvironment, batch, cancellationToken).ConfigureAwait(false);
+            }
 
-        lock (collectorLock)
+            if (!preSatisfied)
+            {
+                await PollForResponseAsync(IsEnvironmentDone, timeout, cancellationToken).ConfigureAwait(false);
+            }
+
+            lock (collectorLock)
+            {
+                return new Dictionary<string, string>(clientEnvironment, StringComparer.Ordinal);
+            }
+        }
+        finally
         {
-            expectingEnvironment = false;
-            return new Dictionary<string, string>(clientEnvironment, StringComparer.Ordinal);
+            lock (collectorLock)
+            {
+                expectingEnvironment = false;
+            }
         }
     }
 
@@ -177,10 +191,11 @@ public partial class ServerSession
     /// Long type lists are split like <see cref="RequestEnvironmentAsync"/>.
     /// </summary>
     /// <param name="timeout">The maximum time to wait for the answer.</param>
-    /// <param name="types">The requested type bytes (VAR/USERVAR); null or
-    /// empty requests the defaults (well-known variables, then user
-    /// variables).</param>
+    /// <param name="types">The SEND payload after the SEND byte. Use VAR or
+    /// USERVAR followed by an optional escaped name. Null or empty requests
+    /// the defaults.</param>
     /// <param name="cancellationToken">A token to cancel the wait.</param>
+    /// <exception cref="ArgumentException">An entry exceeds the ENVIRON frame budget.</exception>
     public async Task<IReadOnlyDictionary<string, string>> RequestNewEnvironmentAsync(TimeSpan timeout, byte[]? types = null, CancellationToken cancellationToken = default)
     {
         if (!Negotiation.IsEnabledByPeer((int)Options.NewEnvironment))
@@ -189,6 +204,7 @@ public partial class ServerSession
             return new Dictionary<string, string>(StringComparer.Ordinal);
         }
 
+        var batches = BuildEnvironmentBatches(types);
         bool preSatisfied;
         using (await AcquireWireForRequestAsync(cancellationToken).ConfigureAwait(false))
         {
@@ -199,40 +215,82 @@ public partial class ServerSession
             }
         }
 
-        await SendEnvironmentBatchesAsync(Options.NewEnvironment, types ?? [], cancellationToken).ConfigureAwait(false);
-        if (!preSatisfied)
+        try
         {
-            await PollForResponseAsync(IsNewEnvironmentDone, timeout, cancellationToken).ConfigureAwait(false);
-        }
+            foreach (byte[] batch in batches)
+            {
+                await SendSbAsync(Options.NewEnvironment, batch, cancellationToken).ConfigureAwait(false);
+            }
 
-        lock (collectorLock)
+            if (!preSatisfied)
+            {
+                await PollForResponseAsync(IsNewEnvironmentDone, timeout, cancellationToken).ConfigureAwait(false);
+            }
+
+            lock (collectorLock)
+            {
+                return new Dictionary<string, string>(clientNewEnvironment, StringComparer.Ordinal);
+            }
+        }
+        finally
         {
-            expectingNewEnvironment = false;
-            return new Dictionary<string, string>(clientNewEnvironment, StringComparer.Ordinal);
+            lock (collectorLock)
+            {
+                expectingNewEnvironment = false;
+            }
         }
     }
 
-    /// <summary>
-    /// Maximum type bytes per ENVIRON SEND frame: with the option, SEND,
-    /// and IAC SB/SE framing the wire frame stays within the 240-byte SB
-    /// payload budget small-buffer peers (e.g. GNU inetutils telnet)
-    /// tolerate.
-    /// </summary>
+    // Option and SEND consume two bytes of the 240-byte SB payload budget.
     private const int MaxEnvironBatchBytes = 238;
 
-    private async Task SendEnvironmentBatchesAsync(Options option, byte[] types, CancellationToken cancellationToken)
+    private static List<byte[]> BuildEnvironmentBatches(byte[]? types)
     {
-        if (types.Length == 0)
+        if (types is null or [])
         {
-            await SendSbAsync(option, [], cancellationToken).ConfigureAwait(false);
-            return;
+            return [[]];
         }
 
-        for (var offset = 0; offset < types.Length; offset += MaxEnvironBatchBytes)
+        List<byte[]> batches = [];
+        int batchStart = 0;
+        int batchSize = 0;
+        int entryStart = 0;
+        for (int index = 0; index <= types.Length; index++)
         {
-            var length = Math.Min(MaxEnvironBatchBytes, types.Length - offset);
-            await SendSbAsync(option, types[offset..(offset + length)], cancellationToken).ConfigureAwait(false);
+            if (index < types.Length)
+            {
+                if (types[index] == EnvironmentProtocol.Esc && index + 1 < types.Length)
+                {
+                    index++;
+                    continue;
+                }
+
+                if (index == 0 || types[index] is not (EnvironmentProtocol.Var or EnvironmentProtocol.UserVar))
+                {
+                    continue;
+                }
+            }
+
+            ReadOnlySpan<byte> entry = types.AsSpan(entryStart, index - entryStart);
+            int entrySize = entry.Length + entry.Count((byte)Commands.InterpretAsCommand);
+            if (entrySize > MaxEnvironBatchBytes)
+            {
+                throw new ArgumentException("An ENVIRON SEND entry exceeds the frame budget.", nameof(types));
+            }
+
+            if (batchSize + entrySize > MaxEnvironBatchBytes)
+            {
+                batches.Add(types[batchStart..entryStart]);
+                batchStart = entryStart;
+                batchSize = 0;
+            }
+
+            batchSize += entrySize;
+            entryStart = index;
         }
+
+        batches.Add(types[batchStart..]);
+        return batches;
     }
 
     /// <summary>
@@ -343,8 +401,7 @@ public partial class ServerSession
         }
 
         var mode = restartOnAny ? LineflowProtocol.RestartAny : LineflowProtocol.RestartXon;
-        await SendFrameAsync((int)Options.RemoteFlowControl, [mode], cancellationToken).ConfigureAwait(false);
-        return true;
+        return await SendFrameAsync((int)Options.RemoteFlowControl, [mode], cancellationToken).ConfigureAwait(false);
     }
 
     private bool IsTerminalTypeDone()

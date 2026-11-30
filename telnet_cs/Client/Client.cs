@@ -174,7 +174,12 @@ public partial class Client : TelnetSessionBase, IClient
         // IncompleteReadError carries the partial in its message); a
         // missed deadline throws TimeoutException. Surplus past count is
         // stashed in PendingText for the next read.
-        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(count);
+        ArgumentOutOfRangeException.ThrowIfNegative(count);
+        if (count == 0)
+        {
+            return string.Empty;
+        }
+
         var deadline = DateTime.UtcNow.Add(timeout);
         StringBuilder sb = new();
         while (sb.Length < count)
@@ -187,6 +192,7 @@ public partial class Client : TelnetSessionBase, IClient
             }
 
             var chunk = await ReadAsync(remaining, cancellationToken).ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
             if (chunk.Length == 0)
             {
                 if (!ByteStream.Connected)
@@ -259,34 +265,11 @@ public partial class Client : TelnetSessionBase, IClient
     }
 
     /// <inheritdoc/>
-    public async Task<string> TerminatedReadAsync(string terminator, TimeSpan timeout, int millisecondSpin, CancellationToken cancellationToken)
+    public Task<string> TerminatedReadAsync(string terminator, TimeSpan timeout, int millisecondSpin, CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrEmpty(terminator);
-        bool isTerminated(string x) => Client.IsTerminatorLocated(terminator, x);
-        var s = await TerminatedReadAsync(isTerminated, timeout, millisecondSpin, cancellationToken).ConfigureAwait(false);
-        s = CutAtFirstTerminator(s, terminator);
-        if (!isTerminated(s))
-        {
-            WriteLog($"Failed to terminate '{s}' with '{terminator}'");
-        }
-
-        return s;
-    }
-
-    /// <summary>
-    /// Cuts the result at the end of the first <paramref name="terminator"/>
-    /// occurrence and stashes the remainder in <see cref="TelnetSessionBase.PendingText"/>
-    /// for the next plain read. Unterminated text passes through untouched.
-    /// </summary>
-    private string CutAtFirstTerminator(string s, string terminator)
-    {
-        string cut = CutAtFirstTerminator(s, terminator, out string remainder);
-        if (remainder.Length != 0)
-        {
-            PrependPendingText(remainder);
-        }
-
-        return cut;
+        return ReadThroughTerminatorAsync(s => FindFirstTerminatorEnd(s, terminator), timeout, millisecondSpin,
+            MaxTerminatedReadChars ?? Settings.MaxTerminatedReadChars, cancellationToken);
     }
 
     /// <inheritdoc/>
@@ -296,77 +279,35 @@ public partial class Client : TelnetSessionBase, IClient
     }
 
     /// <inheritdoc/>
-    public async Task<string> TerminatedReadAsync(Regex regex, TimeSpan timeout, int millisecondSpin, CancellationToken cancellationToken)
+    public Task<string> TerminatedReadAsync(Regex regex, TimeSpan timeout, int millisecondSpin, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(regex);
-        bool isTerminated(string x) => Client.IsRegexLocated(regex, x);
-        var s = await TerminatedReadAsync(isTerminated, timeout, millisecondSpin, cancellationToken).ConfigureAwait(false);
-        Match match = regex.Match(s);
-        if (match.Success)
-        {
-            int end = match.Index + match.Length;
-            PrependPendingText(s[end..]);
-            s = s[..end];
-        }
-
-        if (!isTerminated(s))
-        {
-            WriteLog($"Failed to match '{s}' with '{regex}'");
-        }
-
-        return s;
+        return ReadThroughTerminatorAsync(s => FindFirstRegexEnd(s, regex), timeout, millisecondSpin,
+            MaxTerminatedReadChars ?? Settings.MaxTerminatedReadChars, cancellationToken);
     }
 
     /// <inheritdoc/>
-    public async Task<string> TerminatedReadAsync(IEnumerable<string> terminators, TimeSpan timeout, int millisecondSpin, CancellationToken cancellationToken = default)
+    public Task<string> TerminatedReadAsync(IEnumerable<string> terminators, TimeSpan timeout, int millisecondSpin, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(terminators);
-        foreach (var terminator in terminators)
-        {
-            ArgumentException.ThrowIfNullOrEmpty(terminator, nameof(terminators));
-        }
-        bool isTerminated(string x) => Client.IsAnyTerminatorLocated(terminators, x);
-        var s = await TerminatedReadAsync(isTerminated, timeout, millisecondSpin, cancellationToken).ConfigureAwait(false);
-        int cut = FindFirstTerminatorEnd(s, terminators);
-
-        if (cut >= 0)
-        {
-            PrependPendingText(s[cut..]);
-            s = s[..cut];
-        }
-
-        if (!isTerminated(s))
-        {
-            WriteLog($"Failed to terminate '{s}' with any known terminator");
-        }
-
-        return s;
+        string[] patterns = [.. terminators];
+        ValidateTerminators(patterns);
+        return ReadThroughTerminatorAsync(s => FindFirstTerminatorEnd(s, patterns), timeout, millisecondSpin,
+            MaxTerminatedReadChars ?? Settings.MaxTerminatedReadChars, cancellationToken);
     }
 
     /// <inheritdoc/>
-    public async Task<string> TerminatedReadAsync(IEnumerable<Regex> regexes, TimeSpan timeout, int millisecondSpin, CancellationToken cancellationToken = default)
+    public Task<string> TerminatedReadAsync(IEnumerable<Regex> regexes, TimeSpan timeout, int millisecondSpin, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(regexes);
-        foreach (var regex in regexes)
+        Regex[] patterns = [.. regexes];
+        foreach (var pattern in patterns)
         {
-            ArgumentNullException.ThrowIfNull(regex, nameof(regexes));
-        }
-        bool isTerminated(string x) => Client.IsAnyRegexLocated(regexes, x);
-        var s = await TerminatedReadAsync(isTerminated, timeout, millisecondSpin, cancellationToken).ConfigureAwait(false);
-        int cut = FindFirstRegexEnd(s, regexes);
-
-        if (cut >= 0)
-        {
-            PrependPendingText(s[cut..]);
-            s = s[..cut];
+            ArgumentNullException.ThrowIfNull(pattern, nameof(regexes));
         }
 
-        if (!isTerminated(s))
-        {
-            WriteLog($"Failed to match '{s}' with any known pattern");
-        }
-
-        return s;
+        return ReadThroughTerminatorAsync(s => FindFirstRegexEnd(s, patterns), timeout, millisecondSpin,
+            MaxTerminatedReadChars ?? Settings.MaxTerminatedReadChars, cancellationToken);
     }
 
     /// <inheritdoc/>
@@ -437,6 +378,8 @@ public partial class Client : TelnetSessionBase, IClient
                     sbResumeState = handler.SbResumeState;
                     framingState = handler.FramingState;
                     zmpIdentSent = handler.ZmpIdentSent;
+                    TextDecoderState = handler.TextDecoderState;
+                    forceBinaryDecoding = handler.ForceBinaryDecoding;
                 }
             }
         }
@@ -444,38 +387,5 @@ public partial class Client : TelnetSessionBase, IClient
         {
             ReadRateLimit.Release();
         }
-    }
-
-    // The readuntil/readline replacement (see PendingText): poll plain
-    // reads until the predicate holds or the timeout lapses. Reference
-    // readuntil parity: never returns a partial — a missed deadline
-    // throws TimeoutException (not "") and a buffer past the configured
-    // terminated-read limit (64 KiB default, 0 disables) throws (the C#
-    // analog of LimitOverrunError). CR
-    // NUL normalizes to CR here, matching the reference readline layer.
-    // Callers that relied on partial-on-timeout must catch
-    // TimeoutException and use PendingText-kept state instead.
-    private async Task<string> TerminatedReadAsync(Func<string, bool> isTerminated, TimeSpan timeout, int millisecondSpin, CancellationToken cancellationToken)
-    {
-        var endTimeout = DateTime.UtcNow.Add(timeout);
-        var s = string.Empty;
-        while (!isTerminated(s) && endTimeout >= DateTime.UtcNow)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            var read = await ReadAsync(TimeSpan.FromMilliseconds(millisecondSpin), cancellationToken).ConfigureAwait(false);
-            s += read;
-            int limit = MaxTerminatedReadChars ?? Settings.MaxTerminatedReadChars;
-            if (limit > 0 && !isTerminated(s) && s.Length > limit)
-            {
-                throw new InvalidOperationException(TerminatedReadLimitMessage(limit));
-            }
-        }
-
-        if (!isTerminated(s))
-        {
-            throw new TimeoutException("Terminated read timed out before locating the terminator.");
-        }
-
-        return s.Replace("\r\0", "\r", StringComparison.Ordinal);
     }
 }

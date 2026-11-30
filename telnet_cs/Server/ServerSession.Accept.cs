@@ -7,6 +7,7 @@ public partial class ServerSession
     // TelnetServer.NegotiateAsync claims it exactly once. Disposing an
     // unnegotiated session releases the reservation back to the server,
     // so an abandoned split accept never leaks capacity.
+    private readonly Lock pendingAcceptLock = new();
     private TelnetServer? pendingServer;
     private PendingNegotiation? pendingNegotiation;
     private System.Action? releasePendingReservation;
@@ -15,49 +16,43 @@ public partial class ServerSession
     {
         System.ArgumentNullException.ThrowIfNull(server);
         System.ArgumentNullException.ThrowIfNull(release);
-        pendingServer = server;
-        pendingNegotiation = pending;
-        System.Threading.Interlocked.Exchange(ref releasePendingReservation, release);
+        lock (pendingAcceptLock)
+        {
+            pendingServer = server;
+            pendingNegotiation = pending;
+            releasePendingReservation = release;
+        }
     }
 
     internal bool TryClaimPendingNegotiation(TelnetServer server, out PendingNegotiation pending)
     {
-        pending = default;
-        if (!ReferenceEquals(pendingServer, server) || pendingNegotiation is null)
+        lock (pendingAcceptLock)
         {
-            return false;
-        }
+            if (!ReferenceEquals(pendingServer, server) || pendingNegotiation is not { } state)
+            {
+                pending = default;
+                return false;
+            }
 
-        // The release hook doubles as the once-only claim token: a
-        // concurrent Dispose consumes it first, and the loser observes
-        // null and refuses instead of double-releasing the reservation.
-        if (System.Threading.Interlocked.Exchange(ref releasePendingReservation, null) is null)
-        {
-            return false;
+            pending = state;
+            pendingServer = null;
+            pendingNegotiation = null;
+            releasePendingReservation = null;
+            return true;
         }
-
-        pending = pendingNegotiation.Value;
-        pendingServer = null;
-        pendingNegotiation = null;
-        return true;
     }
 
     private void ReleasePendingNegotiation()
     {
-#pragma warning disable CA1031 // Do not catch general exception types
-        try
+        Action? release;
+        lock (pendingAcceptLock)
         {
-            System.Threading.Interlocked.Exchange(ref releasePendingReservation, null)?.Invoke();
-        }
-        catch (System.Exception ex)
-        {
-            System.Diagnostics.Debug.WriteLine(ex.Message);
-        }
-        finally
-        {
+            release = releasePendingReservation;
             pendingServer = null;
             pendingNegotiation = null;
+            releasePendingReservation = null;
         }
-#pragma warning restore CA1031
+
+        release?.Invoke();
     }
 }

@@ -1,6 +1,7 @@
 namespace telnet_cs.Encodings;
 
 using System;
+using System.Buffers;
 using System.Collections.Generic;
 using System.Text;
 using System.Threading;
@@ -50,6 +51,7 @@ public sealed class Big5BbsEncoding : Encoding
     /// Initializes a new instance of the <see cref="Big5BbsEncoding"/> class.
     /// </summary>
     public Big5BbsEncoding()
+        : base(0, EncoderFallback.ExceptionFallback, DecoderFallback.ExceptionFallback)
     {
         EnsureCodePages();
     }
@@ -58,25 +60,55 @@ public sealed class Big5BbsEncoding : Encoding
     private DecoderFallback? decoderFallbackOverride;
 
     /// <summary>
-    /// Gets or sets the encoder fallback, defaulting to
-    /// <see cref="EncoderFallback.ExceptionFallback"/> (strict). Shadows
-    /// the non-virtual base property; see
-    /// <c>CharmapEncoding.EncoderFallback</c>.
+    /// Gets or sets the encoder fallback. The default is strict. Concrete
+    /// instances also accept an assignment before cloning.
     /// </summary>
     public new EncoderFallback EncoderFallback
     {
-        get => encoderFallbackOverride ?? EncoderFallback.ExceptionFallback;
-        set => encoderFallbackOverride = value;
+        get => encoderFallbackOverride ?? base.EncoderFallback;
+        set
+        {
+            ArgumentNullException.ThrowIfNull(value);
+            if (IsReadOnly)
+            {
+                encoderFallbackOverride = value;
+            }
+            else
+            {
+                base.EncoderFallback = value;
+            }
+        }
     }
 
     /// <summary>
-    /// Gets or sets the decoder fallback, defaulting to strict (decoding
-    /// is total — lone leads become CP437 art — so this never fires).
+    /// Gets or sets the decoder fallback. Every input byte has a mapping.
     /// </summary>
     public new DecoderFallback DecoderFallback
     {
-        get => decoderFallbackOverride ?? DecoderFallback.ExceptionFallback;
-        set => decoderFallbackOverride = value;
+        get => decoderFallbackOverride ?? base.DecoderFallback;
+        set
+        {
+            ArgumentNullException.ThrowIfNull(value);
+            if (IsReadOnly)
+            {
+                decoderFallbackOverride = value;
+            }
+            else
+            {
+                base.DecoderFallback = value;
+            }
+        }
+    }
+
+    /// <inheritdoc/>
+    public override object Clone()
+    {
+        var clone = (Big5BbsEncoding)base.Clone();
+        clone.encoderFallbackOverride = null;
+        clone.decoderFallbackOverride = null;
+        clone.EncoderFallback = EncoderFallback;
+        clone.DecoderFallback = DecoderFallback;
+        return clone;
     }
 
     /// <inheritdoc/>
@@ -270,7 +302,7 @@ public sealed class Big5BbsEncoding : Encoding
     /// <inheritdoc/>
     public override Encoder GetEncoder()
     {
-        return new Big5BbsEncoder(this);
+        return new Big5BbsEncoder(this) { Fallback = EncoderFallback };
     }
 
     /// <inheritdoc/>
@@ -284,16 +316,7 @@ public sealed class Big5BbsEncoding : Encoding
     public override int GetByteCount(string s)
     {
         ArgumentNullException.ThrowIfNull(s);
-        var bytes = 0;
-        var i = 0;
-        while (i < s.Length)
-        {
-            var rune = Rune.GetRuneAt(s, i);
-            bytes += EncodeRune(s, i, rune, null, 0);
-            i += rune.Utf16SequenceLength;
-        }
-
-        return bytes;
+        return Encode(s.AsSpan(), 0, null, 0);
     }
 
     /// <inheritdoc/>
@@ -308,42 +331,47 @@ public sealed class Big5BbsEncoding : Encoding
     {
         ArgumentNullException.ThrowIfNull(s);
         ArgumentNullException.ThrowIfNull(bytes);
-        var end = charIndex + charCount;
-        var written = 0;
-        var i = charIndex;
-        while (i < end)
+        ArgumentOutOfRangeException.ThrowIfNegative(charIndex);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(charIndex, s.Length);
+        ArgumentOutOfRangeException.ThrowIfNegative(charCount);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(charCount, s.Length - charIndex);
+        ArgumentOutOfRangeException.ThrowIfNegative(byteIndex);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(byteIndex, bytes.Length);
+        return Encode(s.AsSpan(charIndex, charCount), charIndex, bytes, byteIndex);
+    }
+
+    private int Encode(ReadOnlySpan<char> chars, int start, byte[]? bytes, int byteIndex)
+    {
+        int written = 0;
+        int index = 0;
+        while (index < chars.Length)
         {
-            var rune = Rune.GetRuneAt(s, i);
-            written += EncodeRune(s, i, rune, bytes, byteIndex + written);
-            i += rune.Utf16SequenceLength;
+            if (Rune.DecodeFromUtf16(chars[index..], out Rune rune, out int consumed) != OperationStatus.Done)
+            {
+                written += EncodeWithFallback(chars[index], '\0', false, start + index, bytes, byteIndex + written);
+                index++;
+                continue;
+            }
+
+            if (TryEncodeCore(rune.ToString(), bytes, byteIndex + written, out int count))
+            {
+                written += count;
+            }
+            else
+            {
+                char low = consumed == 2 ? chars[index + 1] : '\0';
+                written += EncodeWithFallback(chars[index], low, consumed == 2, start + index, bytes, byteIndex + written);
+            }
+
+            index += consumed;
         }
 
         return written;
     }
 
-    private int EncodeRune(string s, int charIndex, Rune rune, byte[]? bytes, int byteIndex)
+    private int EncodeWithFallback(char high, char low, bool isPair, int fallbackIndex, byte[]? bytes, int byteIndex, EncoderFallback? fallback = null)
     {
-        var text = rune.ToString();
-        if (TryEncodeCore(text, bytes, byteIndex, out var count))
-        {
-            return count;
-        }
-
-        // No Big5 or CP437 mapping: go through the configured fallback
-        // (strict throws here; replacement emits substitute text that is
-        // itself encoded Big5-first, CP437-second).
-        return EncodeWithFallback(
-            s[charIndex],
-            rune.Utf16SequenceLength == 2 ? s[charIndex + 1] : '\0',
-            rune.Utf16SequenceLength == 2,
-            charIndex,
-            bytes,
-            byteIndex);
-    }
-
-    private int EncodeWithFallback(char high, char low, bool isPair, int fallbackIndex, byte[]? bytes, int byteIndex)
-    {
-        var fallback = EncoderFallback;
+        fallback ??= EncoderFallback;
         var buffer = fallback.CreateFallbackBuffer();
         if (isPair && fallback is EncoderReplacementFallback)
         {
@@ -385,7 +413,7 @@ public sealed class Big5BbsEncoding : Encoding
         return written;
     }
 
-    private int EncodeScalar(char[] chars, int start, int length, string scalar, byte[]? bytes, int byteIndex)
+    private int EncodeScalar(char[] chars, int start, int length, string scalar, byte[]? bytes, int byteIndex, EncoderFallback? fallback)
     {
         if (TryEncodeCore(scalar, bytes, byteIndex, out var count))
         {
@@ -393,8 +421,8 @@ public sealed class Big5BbsEncoding : Encoding
         }
 
         return length == 2
-            ? EncodeWithFallback(chars[start], chars[start + 1], true, start, bytes, byteIndex)
-            : EncodeWithFallback(scalar[0], '\0', false, start, bytes, byteIndex);
+            ? EncodeWithFallback(chars[start], chars[start + 1], true, start, bytes, byteIndex, fallback)
+            : EncodeWithFallback(scalar[0], '\0', false, start, bytes, byteIndex, fallback);
     }
 
     private bool TryEncodeCore(string text, byte[]? bytes, int byteIndex, out int count)
@@ -451,7 +479,7 @@ public sealed class Big5BbsEncoding : Encoding
         ArgumentOutOfRangeException.ThrowIfNegative(charCount);
         // Each input char can expand through the replacement text, with
         // the double-byte case needing two bytes per char.
-        return checked(charCount * Math.Max(2, EncoderFallback.MaxCharCount));
+        return checked((charCount + 1) * 2 * Math.Max(1, EncoderFallback.MaxCharCount));
     }
 
     /// <inheritdoc/>
@@ -513,7 +541,7 @@ public sealed class Big5BbsEncoding : Encoding
             {
                 if (i < end && char.IsLowSurrogate(chars[i]))
                 {
-                    bytes += encoding.EncodeScalar([lead.Value, chars[i]], 0, 2, new string([lead.Value, chars[i]]), null, 0);
+                    bytes += encoding.EncodeScalar([lead.Value, chars[i]], 0, 2, new string([lead.Value, chars[i]]), null, 0, Fallback);
                     i++;
                 }
                 else if (flush || i < end)
@@ -522,7 +550,7 @@ public sealed class Big5BbsEncoding : Encoding
                     // through fallback exactly as GetBytes does, so the
                     // count stays exact (and throws under a strict
                     // fallback, like GetBytes).
-                    bytes += encoding.EncodeWithFallback(lead.Value, '\0', false, i, null, 0);
+                    bytes += encoding.EncodeWithFallback(lead.Value, '\0', false, i, null, 0, Fallback);
                 }
 
                 lead = null;
@@ -538,7 +566,7 @@ public sealed class Big5BbsEncoding : Encoding
                 {
                     if (i + 1 < end && char.IsLowSurrogate(chars[i + 1]))
                     {
-                        bytes += encoding.EncodeScalar(chars, i, 2, new string([chars[i], chars[i + 1]]), null, 0);
+                        bytes += encoding.EncodeScalar(chars, i, 2, new string([chars[i], chars[i + 1]]), null, 0, Fallback);
                         i += 2;
                     }
                     else if (i + 1 == end && !flush)
@@ -547,13 +575,13 @@ public sealed class Big5BbsEncoding : Encoding
                     }
                     else
                     {
-                        bytes += encoding.EncodeWithFallback(chars[i], '\0', false, i, null, 0);
+                        bytes += encoding.EncodeWithFallback(chars[i], '\0', false, i, null, 0, Fallback);
                         i++;
                     }
                 }
                 else
                 {
-                    bytes += encoding.EncodeScalar(chars, i, 1, chars[i].ToString(), null, 0);
+                    bytes += encoding.EncodeScalar(chars, i, 1, chars[i].ToString(), null, 0, Fallback);
                     i++;
                 }
             }
@@ -577,14 +605,14 @@ public sealed class Big5BbsEncoding : Encoding
                         return written;
                     }
 
-                    written += encoding.EncodeScalar([lead, chars[i]], 0, 2, new string([lead, chars[i]]), bytes, byteIndex + written);
+                    written += encoding.EncodeScalar([lead, chars[i]], 0, 2, new string([lead, chars[i]]), bytes, byteIndex + written, Fallback);
                     i++;
                 }
                 else if (flush)
                 {
                     var lead = pendingLead.Value;
                     pendingLead = null;
-                    written += encoding.EncodeWithFallback(lead, '\0', false, i, bytes, byteIndex + written);
+                    written += encoding.EncodeWithFallback(lead, '\0', false, i, bytes, byteIndex + written, Fallback);
                 }
                 else if (i >= end)
                 {
@@ -594,7 +622,7 @@ public sealed class Big5BbsEncoding : Encoding
                 {
                     var lead = pendingLead.Value;
                     pendingLead = null;
-                    written += encoding.EncodeWithFallback(lead, '\0', false, i, bytes, byteIndex + written);
+                    written += encoding.EncodeWithFallback(lead, '\0', false, i, bytes, byteIndex + written, Fallback);
                 }
             }
 
@@ -627,7 +655,7 @@ public sealed class Big5BbsEncoding : Encoding
                 }
 
                 i = next;
-                written += encoding.EncodeScalar(chars, start, next - start, scalar, bytes, byteIndex + written);
+                written += encoding.EncodeScalar(chars, start, next - start, scalar, bytes, byteIndex + written, Fallback);
             }
 
             return written;

@@ -1,6 +1,7 @@
 ﻿namespace telnet_cs.Client;
 
 using System.Collections.Generic;
+using System.Text;
 using telnet_cs.IO;
 using telnet_cs.Protocol;
 using telnet_cs.Transport;
@@ -66,7 +67,12 @@ public partial class Client
         handler.IsWriteConsole = EffectiveIsWriteConsole;
         handler.AllowRemoteEcho = Settings.AllowRemoteEcho;
         handler.EnableBell = EffectiveEnableBell;
-        handler.TextEncoding = Settings.TextEncoding;
+        handler.TextEncoding = negotiatedEncoding ?? Settings.TextEncoding ?? syncTermEncoding;
+        handler.TextDecoderState = TextDecoderState;
+        handler.AllowSyncTermEncodingSwitch = negotiatedEncoding is null && Settings.TextEncoding is null;
+        handler.ForceBinaryDecoding = forceBinaryDecoding;
+        handler.CharsetAccepted = _ => negotiatedEncoding = handler.TextEncoding;
+        handler.SyncTermFontDetected = _ => syncTermEncoding = handler.TextEncoding;
         handler.WindowWidth = Settings.WindowWidth;
         handler.WindowHeight = Settings.WindowHeight;
         handler.NawsSizeSent = RecordNawsSize;
@@ -108,6 +114,9 @@ public partial class Client
         handler.FramingState = framingState;
     }
 
+    private Encoding? negotiatedEncoding;
+    private Encoding? syncTermEncoding;
+    private bool forceBinaryDecoding;
     private TerminalTypeCycler? terminalTypeCycler;
     private bool mccp2Agreed;
     private bool mccp3Agreed;

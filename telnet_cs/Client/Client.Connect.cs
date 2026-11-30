@@ -102,6 +102,7 @@ public partial class Client
     public static async Task<Client> CreateAsync(IByteStream byteStream, TimeSpan timeout, CancellationToken cancellationToken = default, (Commands Command, Options Option)[]? options = null, bool skipProactiveNegotiation = true)
     {
         ArgumentNullException.ThrowIfNull(byteStream);
+        cancellationToken.ThrowIfCancellationRequested();
         var pending = options ?? [];
         Client client = new(byteStream, cancellationToken, deferConnect: true);
         try
@@ -120,6 +121,7 @@ public partial class Client
                 }
             }
 
+            cancellationToken.ThrowIfCancellationRequested();
             return client;
         }
         catch

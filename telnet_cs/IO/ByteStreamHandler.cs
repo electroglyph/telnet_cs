@@ -52,15 +52,9 @@ public partial class ByteStreamHandler : IByteStreamHandler
     /// </summary>
     private bool sawCrAwaitingNul;
 
-    /// <summary>
-    /// Persistent incremental decoder for <see cref="TextEncoding"/>,
-    /// replaced whenever the encoding changes. State survives across
-    /// reads so split multibyte sequences buffer their lead.
-    /// </summary>
-    private System.Text.Decoder? textDecoder;
+    internal (Encoding? Encoding, Decoder? Decoder) TextDecoderState { get; set; }
 
-    /// <summary>The encoding <see cref="textDecoder"/> was created for.</summary>
-    private System.Text.Encoding? textDecoderEncoding;
+    internal bool AllowSyncTermEncodingSwitch { get; set; }
 
     /// <summary>
     /// Subnegotiation continuation stashed when the wire stalls mid-frame:
@@ -539,8 +533,8 @@ public partial class ByteStreamHandler : IByteStreamHandler
     internal long InboundWireBytes { get; private set; }
 
     /// <summary>
-    /// Gets the count of raw wire bytes this handler wrote to the
-    /// stream (replies, echo-back, subnegotiation answers).
+    /// Gets the count of outbound Telnet bytes this handler wrote, including
+    /// replies, echo, and subnegotiation frames, before MCCP compression.
     /// </summary>
     internal long OutboundWireBytes { get; private set; }
 

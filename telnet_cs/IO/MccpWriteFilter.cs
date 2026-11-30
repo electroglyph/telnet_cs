@@ -12,8 +12,8 @@ using telnet_cs.Transport;
 /// (application text and negotiation frames alike) is compressed before
 /// hitting the inner stream. Reads, connection state and <see cref="Close"/>
 /// pass through untouched; the session keeps owning (and closing) the inner
-/// stream, so <see cref="Dispose"/> releases only the compressor and the
-/// send gate. One send gate serializes each compress-plus-write as a unit,
+/// stream, so <see cref="Dispose"/> releases only the compressor.
+/// One send gate serializes each compress-plus-write as a unit,
 /// so concurrent session and handler writes cannot interleave chunks.
 /// Strict: the view runs to disconnect — the reference never stops its
 /// outbound compressor, not even on WONT/DONT — so there is no finish path;
@@ -25,7 +25,9 @@ internal sealed class MccpWriteFilter : IByteStream
     private readonly IByteStream inner;
     private readonly MccpCompressor compressor;
     private readonly SemaphoreSlim writeGate = new(1, 1);
+    private readonly Lock compressorLock = new();
     private bool disposed;
+    private bool failed;
 
     /// <summary>
     /// Initialises a compressing view over <paramref name="inner"/>.
@@ -67,14 +69,37 @@ internal sealed class MccpWriteFilter : IByteStream
     public async Task WriteAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(buffer);
-        ObjectDisposedException.ThrowIf(disposed, this);
+        ArgumentOutOfRangeException.ThrowIfNegative(offset);
+        ArgumentOutOfRangeException.ThrowIfNegative(count);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(count, buffer.Length - offset);
         await writeGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            byte[] wire = compressor.CompressChunk(buffer, offset, count);
-            if (wire.Length != 0)
+            cancellationToken.ThrowIfCancellationRequested();
+            if (failed)
             {
-                await inner.WriteAsync(wire, 0, wire.Length, cancellationToken).ConfigureAwait(false);
+                throw new InvalidOperationException("MCCP output cannot continue after a failed write.");
+            }
+
+            try
+            {
+                byte[] wire;
+                lock (compressorLock)
+                {
+                    ObjectDisposedException.ThrowIf(disposed, this);
+                    wire = compressor.CompressChunk(buffer, offset, count);
+                }
+
+                if (wire.Length != 0)
+                {
+                    await inner.WriteAsync(wire, 0, wire.Length, cancellationToken).ConfigureAwait(false);
+                }
+            }
+            catch
+            {
+                // The compressor may have advanced past bytes the peer never got.
+                failed = true;
+                throw;
             }
         }
         finally
@@ -97,13 +122,15 @@ internal sealed class MccpWriteFilter : IByteStream
     /// <inheritdoc/>
     public void Dispose()
     {
-        if (disposed)
+        lock (compressorLock)
         {
-            return;
-        }
+            if (disposed)
+            {
+                return;
+            }
 
-        disposed = true;
-        compressor.Dispose();
-        writeGate.Dispose();
+            disposed = true;
+            compressor.Dispose();
+        }
     }
 }

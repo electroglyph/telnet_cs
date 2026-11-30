@@ -6,7 +6,7 @@ using System.IO;
 
 /// <summary>
 /// Per-session runtime state for a <see cref="ServerSession"/>: activity
-/// timestamps and character counters (driving the idle timeout and the
+/// timestamps and byte counters (driving the idle timeout and the
 /// status logger), an optional typescript recorder, and an open property
 /// bag for shell-specific data. The session-owned counterpart to the
 /// reference <c>TelnetSessionContext</c>: only the transcript/typescript
@@ -43,10 +43,9 @@ public sealed class TelnetSessionContext
     public long CharsReceived { get; private set; }
 
     /// <summary>
-    /// Gets the count of raw wire bytes written, protocol frames
-    /// included (the reference counts <c>len(buf)</c> on transmit, so an
-    /// escaped IAC counts twice). Fed by every session write path with
-    /// the exact on-the-wire length.
+    /// Gets the count of outbound Telnet bytes written, including negotiation
+    /// frames and IAC escaping. Counts bytes before MCCP compression, matching
+    /// telnetlib3's transmit counter.
     /// </summary>
     public long CharsSent { get; private set; }
 
@@ -75,12 +74,9 @@ public sealed class TelnetSessionContext
     }
 
     /// <summary>
-    /// Adds raw wire-byte deltas observed below the text layer (IAC
-    /// frames, MCCP-compressed bytes, bytes consumed by negotiation
-    /// replies). The session calls this once per read with the
-    /// per-read handler's counters. Inbound bytes — even a lone IAC NOP
-    /// with no text — mark peer activity (the reference stamps
-    /// <c>_last_received</c> before parsing).
+    /// Adds the handler's received wire bytes and outbound Telnet bytes before
+    /// MCCP compression. The session calls this once per read. Any inbound
+    /// byte marks peer activity, including negotiation and control bytes.
     /// </summary>
     internal void NoteWireTransfer(long bytesReceived, long bytesSent)
     {

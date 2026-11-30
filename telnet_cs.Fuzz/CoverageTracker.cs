@@ -49,7 +49,9 @@ internal sealed class CoverageTracker
                 return;
             }
 
-            File.WriteAllBytes(Path.Combine(dir, $"novel-{saved:000000}.bin"), input);
+            string path = Path.Combine(dir, $"novel-{Guid.NewGuid():N}.bin");
+            using FileStream file = new(path, FileMode.CreateNew, FileAccess.Write);
+            file.Write(input);
             saved++;
         }
     }

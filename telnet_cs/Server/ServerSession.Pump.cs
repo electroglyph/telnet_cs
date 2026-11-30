@@ -82,6 +82,7 @@ public partial class ServerSession
     public void Close()
     {
         pumpShutdown = true;
+        ReleasePendingNegotiation();
         ByteStream.Close();
         CancelPendingReads();
     }

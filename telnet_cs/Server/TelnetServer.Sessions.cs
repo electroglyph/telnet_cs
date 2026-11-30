@@ -45,10 +45,15 @@ public partial class TelnetServer
         }
     }
 
-    private void ReleaseReservation(string ipKey)
+    private void ReleaseReservation(string ipKey, ServerSession? session = null)
     {
         lock (statusLock)
         {
+            if (session is not null)
+            {
+                pendingSessions.Remove(session);
+            }
+
             if (reservations > 0)
             {
                 reservations--;
@@ -68,30 +73,19 @@ public partial class TelnetServer
         }
     }
 
-    private void ConvertReservation(string ipKey, ServerSession session, string endpoint, bool isTls)
+    // Caller holds statusLock while converting the reservation and offering
+    // the notification, so shutdown sees either the pending or active session.
+    private bool ConvertReservation(string ipKey, ServerSession session, string endpoint, bool isTls)
     {
-        lock (statusLock)
+        bool tracked = pendingSessions.Remove(session);
+        ReleaseReservation(ipKey);
+        if (tracked)
         {
-            if (reservations > 0)
-            {
-                reservations--;
-            }
-
-            if (reservationsPerIp.TryGetValue(ipKey, out int current))
-            {
-                if (current <= 1)
-                {
-                    reservationsPerIp.Remove(ipKey);
-                }
-                else
-                {
-                    reservationsPerIp[ipKey] = current - 1;
-                }
-            }
-
             PruneLocked();
             sessions.Add(new SessionRecord(session, endpoint, isTls, ipKey));
         }
+
+        return tracked;
     }
 
     private void LogOutsideLock(string message)

@@ -98,6 +98,15 @@ await client.SendCommand(Commands.AreYouThere);
 await client.SendSynchAsync();                // TCP urgent DM (real sockets only)
 ```
 
+Terminated reads return text through the first match and keep suffix text
+in its original form for the next read. The overall timeout includes all
+polling slices. `ReadExactlyAsync` counts UTF-16 code units, returns an
+empty string immediately for a zero count, and reports caller cancellation
+as `OperationCanceledException`.
+
+Incoming text is decoded incrementally across reads and finalized at EOF.
+Once CHARSET is accepted, subsequent reads use the agreed encoding.
+
 Login is scripted explicitly (there is no login helper: prompts vary too
 much to match safely — any `:`-suffixed banner line is not a prompt):
 

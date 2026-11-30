@@ -92,7 +92,7 @@ public sealed class AtasciiEncoding : CharmapEncoding
     /// <inheritdoc/>
     public override Encoder GetEncoder()
     {
-        return new AtasciiEncoder(this);
+        return new AtasciiEncoder(this) { Fallback = EncoderFallback };
     }
 
     private static string NormalizeEol(string value)
@@ -163,11 +163,14 @@ public sealed class AtasciiEncoding : CharmapEncoding
                 pending = false;
             }
 
-            if (lead.HasValue)
+            if (lead is { } high)
             {
                 if (i < end && char.IsLowSurrogate(chars[i]))
                 {
-                    bytes++;
+                    char[] pair = [high, chars[i]];
+                    bytes += encoding.TryEncodeScalar(new string(pair), out _)
+                        ? 1
+                        : encoding.EncodeWithFallback(pair, 0, 2, null, 0, Fallback);
                     i++;
                 }
                 else if (flush || i < end)
@@ -176,10 +179,9 @@ public sealed class AtasciiEncoding : CharmapEncoding
                     // through fallback exactly as GetBytes does, so the
                     // count stays exact (and throws under a strict
                     // fallback, like GetBytes).
-                    bytes += encoding.EncodeWithFallback([lead.Value], 0, 1, null, 0);
+                    bytes += encoding.EncodeWithFallback([high], 0, 1, null, 0, Fallback);
                 }
 
-                lead = null;
                 if (!flush && i >= end)
                 {
                     return bytes;
@@ -211,7 +213,7 @@ public sealed class AtasciiEncoding : CharmapEncoding
                     if (i + 1 < end && char.IsLowSurrogate(chars[i + 1]))
                     {
                         var scalar = new string([chars[i], chars[i + 1]]);
-                        bytes += encoding.TryEncodeScalar(scalar, out _) ? 1 : encoding.EncodeWithFallback(chars, i, 2, null, 0);
+                        bytes += encoding.TryEncodeScalar(scalar, out _) ? 1 : encoding.EncodeWithFallback(chars, i, 2, null, 0, Fallback);
                         i += 2;
                     }
                     else if (i + 1 == end && !flush)
@@ -220,14 +222,14 @@ public sealed class AtasciiEncoding : CharmapEncoding
                     }
                     else
                     {
-                        bytes += encoding.EncodeWithFallback(chars, i, 1, null, 0);
+                        bytes += encoding.EncodeWithFallback(chars, i, 1, null, 0, Fallback);
                         i++;
                     }
                 }
                 else
                 {
                     var scalar = chars[i].ToString();
-                    bytes += encoding.TryEncodeScalar(scalar, out _) ? 1 : encoding.EncodeWithFallback(chars, i, 1, null, 0);
+                    bytes += encoding.TryEncodeScalar(scalar, out _) ? 1 : encoding.EncodeWithFallback(chars, i, 1, null, 0, Fallback);
                     i++;
                 }
             }
@@ -254,7 +256,7 @@ public sealed class AtasciiEncoding : CharmapEncoding
 
                     if (!encoding.TryEncodeScalar(scalar, out var mapped))
                     {
-                        written += encoding.EncodeWithFallback([lead, chars[i]], 0, 2, bytes, byteIndex + written);
+                        written += encoding.EncodeWithFallback([lead, chars[i]], 0, 2, bytes, byteIndex + written, Fallback);
                     }
                     else
                     {
@@ -268,7 +270,7 @@ public sealed class AtasciiEncoding : CharmapEncoding
                 {
                     var lead = pendingLead.Value;
                     pendingLead = null;
-                    written += encoding.EncodeWithFallback([lead], 0, 1, bytes, byteIndex + written);
+                    written += encoding.EncodeWithFallback([lead], 0, 1, bytes, byteIndex + written, Fallback);
                 }
                 else if (i >= end)
                 {
@@ -278,7 +280,7 @@ public sealed class AtasciiEncoding : CharmapEncoding
                 {
                     var lead = pendingLead.Value;
                     pendingLead = null;
-                    written += encoding.EncodeWithFallback([lead], 0, 1, bytes, byteIndex + written);
+                    written += encoding.EncodeWithFallback([lead], 0, 1, bytes, byteIndex + written, Fallback);
                 }
             }
 
@@ -379,7 +381,7 @@ public sealed class AtasciiEncoding : CharmapEncoding
 
             if (!encoding.TryEncodeScalar(scalar, out var mapped))
             {
-                written += encoding.EncodeWithFallback(chars, start, length, bytes, byteIndex + written);
+                written += encoding.EncodeWithFallback(chars, start, length, bytes, byteIndex + written, Fallback);
                 return true;
             }
 

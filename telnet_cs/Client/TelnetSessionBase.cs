@@ -2,6 +2,8 @@
 
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
+using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
@@ -18,6 +20,8 @@ using telnet_cs.Transport;
 /// </summary>
 public abstract partial class TelnetSessionBase : IBaseClient
 {
+    private protected (Encoding? Encoding, Decoder? Decoder) TextDecoderState { get; set; }
+
     /// <summary>
     /// The default time out ms.
     /// </summary>
@@ -262,6 +266,64 @@ public abstract partial class TelnetSessionBase : IBaseClient
         return s[..end];
     }
 
+    private protected async Task<string> ReadThroughTerminatorAsync(
+        Func<string, int> findEnd, TimeSpan timeout, int millisecondSpin, int limit, CancellationToken cancellationToken)
+    {
+        var started = Stopwatch.GetTimestamp();
+        var spin = TimeSpan.FromMilliseconds(millisecondSpin);
+        var text = string.Empty;
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        // CancellationTokenSource timers have a smaller range than TimeSpan.
+        if (timeout > TimeSpan.Zero && timeout.TotalMilliseconds <= uint.MaxValue - 1)
+        {
+            deadline.CancelAfter(timeout);
+        }
+
+        while (true)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var remaining = timeout - Stopwatch.GetElapsedTime(started);
+            if (remaining <= TimeSpan.Zero || deadline.IsCancellationRequested)
+            {
+                break;
+            }
+
+            text += await ReadAsync(remaining < spin ? remaining : spin, deadline.Token).ConfigureAwait(false);
+            if (deadline.IsCancellationRequested || Stopwatch.GetElapsedTime(started) >= timeout)
+            {
+                break;
+            }
+
+            int end = text.Length == 0 ? -1 : findEnd(text);
+            if (end >= 0)
+            {
+                PrependPendingText(text[end..]);
+                return text[..end].Replace("\r\0", "\r", StringComparison.Ordinal);
+            }
+
+            if (limit > 0 && text.Length > limit)
+            {
+                throw new InvalidOperationException(TerminatedReadLimitMessage(limit));
+            }
+        }
+
+        PrependPendingText(text);
+        cancellationToken.ThrowIfCancellationRequested();
+        throw new TimeoutException("Terminated read timed out before locating the terminator.");
+    }
+
+    private protected static int FindFirstTerminatorEnd(string text, string terminator)
+    {
+        int index = text.IndexOf(terminator, StringComparison.Ordinal);
+        return index < 0 ? -1 : index + terminator.Length;
+    }
+
+    private protected static int FindFirstRegexEnd(string text, Regex regex)
+    {
+        Match match = regex.Match(text);
+        return match.Success ? match.Index + match.Length : -1;
+    }
+
     /// <summary>
     /// Builds the terminated-read limit message shared by the client and
     /// server read paths.
@@ -324,11 +386,21 @@ public abstract partial class TelnetSessionBase : IBaseClient
     /// <param name="cancellationToken">The caller token.</param>
     /// <param name="noteWritten">Optional accounting hook (server session counters).</param>
     /// <returns>True when the frame was written.</returns>
-    protected async Task<bool> SendFrameLockedAsync(byte[] frame, CancellationToken cancellationToken, Action<int>? noteWritten = null)
+    protected Task<bool> SendFrameLockedAsync(byte[] frame, CancellationToken cancellationToken, Action<int>? noteWritten = null)
     {
         ArgumentNullException.ThrowIfNull(frame);
+        return SendFrameLockedAsync(frame, null, cancellationToken, noteWritten);
+    }
+
+    private protected Task<bool> SendFrameLockedAsync(
+        Func<byte[]?> buildFrame, CancellationToken cancellationToken, Action<int>? noteWritten = null) =>
+        SendFrameLockedAsync(null, buildFrame, cancellationToken, noteWritten);
+
+    private async Task<bool> SendFrameLockedAsync(
+        byte[]? frame, Func<byte[]?>? buildFrame, CancellationToken cancellationToken, Action<int>? noteWritten)
+    {
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, InternalCancellation.Token);
-        if (!WriteStream.Connected || linked.Token.IsCancellationRequested)
+        if (!WriteStream.Connected || linked.IsCancellationRequested)
         {
             return false;
         }
@@ -336,16 +408,34 @@ public abstract partial class TelnetSessionBase : IBaseClient
         await SendRateLimit.WaitAsync(linked.Token).ConfigureAwait(false);
         try
         {
-            await WriteStream.WriteAsync(frame, 0, frame.Length, linked.Token).ConfigureAwait(false);
+            var stream = WriteStream;
+            if (!stream.Connected || linked.IsCancellationRequested)
+            {
+                return false;
+            }
+
+            frame ??= buildFrame?.Invoke();
+            if (frame is null)
+            {
+                return false;
+            }
+
+            await stream.WriteAsync(frame, 0, frame.Length, linked.Token).ConfigureAwait(false);
             noteWritten?.Invoke(frame.Length);
+            return true;
         }
         finally
         {
             SendRateLimit.Release();
         }
-
-        return true;
     }
+
+    private protected Task<bool> SendNegotiationRequestAsync(
+        Func<Commands?> resolveVerb, Options option, CancellationToken cancellationToken, Action<int>? noteWritten = null) =>
+        SendFrameLockedAsync(
+            () => resolveVerb() is { } verb ? [(byte)Commands.InterpretAsCommand, (byte)verb, (byte)option] : null,
+            cancellationToken,
+            noteWritten);
 
     /// <summary>
     /// Validates a multi-terminator set the way terminated reads do: the

@@ -550,19 +550,42 @@ public partial class ServerSession
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, InternalCancellation.Token);
         while (!isDone() && DateTime.UtcNow < end && !linked.Token.IsCancellationRequested)
         {
-            var text = await ReadAsync(TimeSpan.FromMilliseconds(MillisecondReadDelay), linked.Token).ConfigureAwait(false);
-            if (text is not null and not "")
+            try
             {
-                AppendPendingText(text);
-                if (CheckBufferedTextCap())
+                using var wire = await AcquireWireForRequestAsync(linked.Token).ConfigureAwait(false);
+                if (isDone())
                 {
                     return;
                 }
+
+                string text = await ReadWireOnceAsync(TimeSpan.FromMilliseconds(MillisecondReadDelay), linked.Token, backgroundPass: false).ConfigureAwait(false);
+                if (text.Length != 0)
+                {
+                    lock (pumpLock)
+                    {
+                        pumpBufferedText += text;
+                    }
+
+                    if (CheckBufferedTextCap())
+                    {
+                        return;
+                    }
+                }
+            }
+
+            catch (OperationCanceledException) when (linked.IsCancellationRequested)
+            {
+                return;
+            }
+
+            if (!IsConnected)
+            {
+                return;
             }
         }
     }
 
-    private Task SendFrameAsync(int option, byte[] payload, CancellationToken cancellationToken)
+    private Task<bool> SendFrameAsync(int option, byte[] payload, CancellationToken cancellationToken)
     {
         var frame = EnvironmentProtocol.FrameSubnegotiation(option, payload);
         return SendFrameLockedAsync(frame, cancellationToken, Context.NoteWritten);

@@ -138,8 +138,7 @@ public partial class ServerSession
             return Task.CompletedTask;
         }
 
-        var verb = ResolveEnableRequest(Negotiation, telnetOption);
-        return SendRequestAsync(verb, telnetOption, cancellationToken);
+        return SendRequestAsync(() => ResolveEnableRequest(Negotiation, telnetOption), telnetOption, cancellationToken);
     }
 
     /// <summary>
@@ -157,7 +156,7 @@ public partial class ServerSession
             return Task.CompletedTask;
         }
 
-        return SendRequestAsync(ResolveDisableRequest(Negotiation, telnetOption), telnetOption, cancellationToken);
+        return SendRequestAsync(() => ResolveDisableRequest(Negotiation, telnetOption), telnetOption, cancellationToken);
     }
 
     /// <summary>
@@ -238,7 +237,7 @@ public partial class ServerSession
             return Task.CompletedTask;
         }
 
-        return SendRequestAsync(Negotiation.OfferEnable((int)telnetOption), telnetOption, cancellationToken);
+        return SendRequestAsync(() => Negotiation.OfferEnable((int)telnetOption), telnetOption, cancellationToken);
     }
 
     private Task OfferDisableAsync(Options telnetOption, CancellationToken cancellationToken)
@@ -248,31 +247,11 @@ public partial class ServerSession
             return Task.CompletedTask;
         }
 
-        return SendRequestAsync(Negotiation.OfferDisable((int)telnetOption), telnetOption, cancellationToken);
+        return SendRequestAsync(() => Negotiation.OfferDisable((int)telnetOption), telnetOption, cancellationToken);
     }
 
-    private async Task SendRequestAsync(Commands? verb, Options option, CancellationToken cancellationToken)
-    {
-        if (verb is null)
-        {
-            return;
-        }
-
-        if (Settings.DisableAllNegotiation)
-        {
-            return;
-        }
-
-        // Copy out before the first await: the callee takes a
-        // non-nullable verb, and narrowing a parameter across awaits is
-        // not something to rely on here.
-        Commands agreedVerb = verb.Value;
-        // Protocol frames bypass WriteAsync(byte[]) because it IAC-escapes
-        // its whole input, which would double the frame's own IAC; the
-        // raw frame goes through the shared throttle choke point instead.
-        byte[] frame = [(byte)Commands.InterpretAsCommand, (byte)agreedVerb, (byte)option];
-        await SendFrameLockedAsync(frame, cancellationToken, Context.NoteWritten).ConfigureAwait(false);
-    }
+    private Task SendRequestAsync(Func<Commands?> resolveVerb, Options option, CancellationToken cancellationToken) =>
+        SendNegotiationRequestAsync(() => Settings.DisableAllNegotiation ? null : resolveVerb(), option, cancellationToken, Context.NoteWritten);
 
     private void WriteLog(string message)
     {

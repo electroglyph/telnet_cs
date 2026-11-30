@@ -33,6 +33,7 @@ public abstract class CharmapEncoding : Encoding
     /// entries win (plain <c>charmap_build</c> rule).
     /// </param>
     protected CharmapEncoding(string name, string[] decode, bool preferLowRange)
+        : base(0, EncoderFallback.ExceptionFallback, DecoderFallback.ExceptionFallback)
     {
         ArgumentException.ThrowIfNullOrEmpty(name);
         ArgumentNullException.ThrowIfNull(decode);
@@ -81,35 +82,61 @@ public abstract class CharmapEncoding : Encoding
     private DecoderFallback? decoderFallbackOverride;
 
     /// <summary>
-    /// Gets or sets the encoder fallback. Defaults to
-    /// <see cref="EncoderFallback.ExceptionFallback"/> (strict). This
-    /// shadows the base property (which is not virtual and whose setter
-    /// throws while the instance is read-only — all fresh instances are):
-    /// direct construction and subclasses read strict here, while
-    /// <see cref="TelnetEncodingProvider"/> installs requested fallbacks
-    /// through this same property. Clones carry the setting via memberwise
-    /// copy.
+    /// Gets or sets the encoder fallback. The default is strict. Concrete
+    /// instances also accept an assignment before cloning.
     /// </summary>
     public new EncoderFallback EncoderFallback
     {
-        get => encoderFallbackOverride ?? EncoderFallback.ExceptionFallback;
-        set => encoderFallbackOverride = value;
+        get => encoderFallbackOverride ?? base.EncoderFallback;
+        set
+        {
+            ArgumentNullException.ThrowIfNull(value);
+            if (IsReadOnly)
+            {
+                encoderFallbackOverride = value;
+            }
+            else
+            {
+                base.EncoderFallback = value;
+            }
+        }
     }
 
     /// <summary>
-    /// Gets or sets the decoder fallback (defaults to strict; decoding is
-    /// total — every byte maps — so this never fires).
+    /// Gets or sets the decoder fallback. Every input byte has a mapping.
     /// </summary>
     public new DecoderFallback DecoderFallback
     {
-        get => decoderFallbackOverride ?? DecoderFallback.ExceptionFallback;
-        set => decoderFallbackOverride = value;
+        get => decoderFallbackOverride ?? base.DecoderFallback;
+        set
+        {
+            ArgumentNullException.ThrowIfNull(value);
+            if (IsReadOnly)
+            {
+                decoderFallbackOverride = value;
+            }
+            else
+            {
+                base.DecoderFallback = value;
+            }
+        }
+    }
+
+    /// <inheritdoc/>
+    public override object Clone()
+    {
+        var clone = (CharmapEncoding)base.Clone();
+        clone.encoderFallbackOverride = null;
+        clone.decoderFallbackOverride = null;
+        clone.EncoderFallback = EncoderFallback;
+        clone.DecoderFallback = DecoderFallback;
+        return clone;
     }
 
     /// <inheritdoc/>
     public override Encoder GetEncoder()
     {
-        return new CharmapEncoder(this);
+        return new CharmapEncoder(this) { Fallback = EncoderFallback };
     }
 
     /// <summary>
@@ -135,9 +162,10 @@ public abstract class CharmapEncoding : Encoding
     /// <param name="bytes">The destination, or null to only count.</param>
     /// <param name="byteIndex">Where to write in <paramref name="bytes"/>.</param>
     /// <returns>The number of bytes written (or that would be written).</returns>
-    internal int EncodeWithFallback(char[] chars, int index, int charLength, byte[]? bytes, int byteIndex)
+    /// <param name="fallback">An optional encoder-specific fallback.</param>
+    internal int EncodeWithFallback(char[] chars, int index, int charLength, byte[]? bytes, int byteIndex, EncoderFallback? fallback = null)
     {
-        var fallback = EncoderFallback;
+        fallback ??= EncoderFallback;
         var buffer = fallback.CreateFallbackBuffer();
         if (charLength == 2 && fallback is EncoderReplacementFallback)
         {
@@ -311,7 +339,7 @@ public abstract class CharmapEncoding : Encoding
         ArgumentOutOfRangeException.ThrowIfNegative(charCount);
         // Each input char can expand through the replacement text, with
         // each substitute char encoding to one byte.
-        return checked(charCount * Math.Max(1, EncoderFallback.MaxCharCount));
+        return checked((charCount + 1) * Math.Max(1, EncoderFallback.MaxCharCount));
     }
 
     /// <inheritdoc/>
@@ -342,7 +370,7 @@ public abstract class CharmapEncoding : Encoding
                     var pair = new string([lead.Value, chars[i]]);
                     bytes += encoding.TryEncodeScalar(pair, out _)
                         ? 1
-                        : encoding.EncodeWithFallback([lead.Value, chars[i]], 0, 2, null, 0);
+                        : encoding.EncodeWithFallback([lead.Value, chars[i]], 0, 2, null, 0, Fallback);
                     i++;
                 }
                 else if (flush || i < end)
@@ -351,7 +379,7 @@ public abstract class CharmapEncoding : Encoding
                     // through fallback exactly as GetBytes does, so the
                     // count stays exact (and throws under a strict
                     // fallback, like GetBytes).
-                    bytes += encoding.EncodeWithFallback([lead.Value], 0, 1, null, 0);
+                    bytes += encoding.EncodeWithFallback([lead.Value], 0, 1, null, 0, Fallback);
                 }
 
                 lead = null;
@@ -370,7 +398,7 @@ public abstract class CharmapEncoding : Encoding
                         var scalar = new string([chars[i], chars[i + 1]]);
                         bytes += encoding.TryEncodeScalar(scalar, out _)
                             ? 1
-                            : encoding.EncodeWithFallback(chars, i, 2, null, 0);
+                            : encoding.EncodeWithFallback(chars, i, 2, null, 0, Fallback);
                         i += 2;
                     }
                     else if (i + 1 == end && !flush)
@@ -379,7 +407,7 @@ public abstract class CharmapEncoding : Encoding
                     }
                     else
                     {
-                        bytes += encoding.EncodeWithFallback(chars, i, 1, null, 0);
+                        bytes += encoding.EncodeWithFallback(chars, i, 1, null, 0, Fallback);
                         i++;
                     }
                 }
@@ -388,7 +416,7 @@ public abstract class CharmapEncoding : Encoding
                     var scalar = chars[i].ToString();
                     bytes += encoding.TryEncodeScalar(scalar, out _)
                         ? 1
-                        : encoding.EncodeWithFallback(chars, i, 1, null, 0);
+                        : encoding.EncodeWithFallback(chars, i, 1, null, 0, Fallback);
                     i++;
                 }
             }
@@ -415,7 +443,7 @@ public abstract class CharmapEncoding : Encoding
 
                     if (!encoding.TryEncodeScalar(scalar, out var mapped))
                     {
-                        written += encoding.EncodeWithFallback([lead, chars[i]], 0, 2, bytes, byteIndex + written);
+                        written += encoding.EncodeWithFallback([lead, chars[i]], 0, 2, bytes, byteIndex + written, Fallback);
                     }
                     else
                     {
@@ -429,7 +457,7 @@ public abstract class CharmapEncoding : Encoding
                 {
                     var lead = pendingLead.Value;
                     pendingLead = null;
-                    written += encoding.EncodeWithFallback([lead], 0, 1, bytes, byteIndex + written);
+                    written += encoding.EncodeWithFallback([lead], 0, 1, bytes, byteIndex + written, Fallback);
                 }
                 else if (i >= end)
                 {
@@ -439,7 +467,7 @@ public abstract class CharmapEncoding : Encoding
                 {
                     var lead = pendingLead.Value;
                     pendingLead = null;
-                    written += encoding.EncodeWithFallback([lead], 0, 1, bytes, byteIndex + written);
+                    written += encoding.EncodeWithFallback([lead], 0, 1, bytes, byteIndex + written, Fallback);
                 }
             }
 
@@ -494,7 +522,7 @@ public abstract class CharmapEncoding : Encoding
 
             if (!encoding.TryEncodeScalar(scalar, out var mapped))
             {
-                written += encoding.EncodeWithFallback(chars, start, length, bytes, byteIndex + written);
+                written += encoding.EncodeWithFallback(chars, start, length, bytes, byteIndex + written, Fallback);
                 return true;
             }
 

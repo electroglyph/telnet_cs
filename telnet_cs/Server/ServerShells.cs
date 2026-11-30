@@ -99,50 +99,17 @@ public static class ServerShells
             cap = 4096;
         }
 
-        if (cap > 0 && pending.Length > cap)
-        {
-            int overLength = pending.Length;
-            pending.Clear();
-            try
-            {
-                await session.WriteAsync("\r\nLine too long.\r\n", cancellationToken).ConfigureAwait(false);
-            }
-            catch (OperationCanceledException)
-            {
-            }
-#pragma warning disable CA1031 // Defensive close path: never throw out of hardening.
-            catch (Exception ex)
-            {
-                System.Diagnostics.Debug.WriteLine(ex.Message);
-            }
-#pragma warning restore CA1031
-            try
-            {
-                session.Settings.Log?.Invoke($"buffer-cap: endpoint={session.RemoteEndPoint ?? "unknown"} repl-pending={overLength} cap={cap}");
-            }
-            catch
-            {
-            }
-
-            try
-            {
-                session.Close();
-            }
-            catch
-            {
-            }
-
-            return null;
-        }
-
         System.Text.StringBuilder line = new();
         int echoBudget = cap > 0 ? cap * 3 : int.MaxValue;
         while (!cancellationToken.IsCancellationRequested && session.IsConnected)
         {
+            bool fromPending = pending.Length != 0;
             string chunk;
             try
             {
-                chunk = await session.ReadAsync(ReplReadSlice, cancellationToken).ConfigureAwait(false);
+                chunk = !fromPending
+                    ? await session.ReadAsync(ReplReadSlice, cancellationToken).ConfigureAwait(false)
+                    : string.Empty;
             }
             catch (OperationCanceledException)
             {
@@ -208,7 +175,8 @@ public static class ServerShells
 #pragma warning restore CA1031
                 try
                 {
-                    session.Settings.Log?.Invoke($"buffer-cap: endpoint={session.RemoteEndPoint ?? "unknown"} repl-line={line.Length} cap={cap}");
+                    string fieldName = fromPending ? "repl-pending" : "repl-line";
+                    session.Settings.Log?.Invoke($"buffer-cap: endpoint={session.RemoteEndPoint ?? "unknown"} {fieldName}={line.Length} cap={cap}");
                 }
                 catch
                 {
@@ -230,21 +198,7 @@ public static class ServerShells
                 return line.ToString().TrimEnd('\r');
             }
 
-            if (cap > 0 && pending.Length > cap)
-            {
-                // No newline in this chunk but pending grew (should be
-                // empty here unless future logic stashes): fail closed.
-                pending.Clear();
-                try
-                {
-                    session.Close();
-                }
-                catch
-                {
-                }
 
-                return null;
-            }
         }
 
         return null;

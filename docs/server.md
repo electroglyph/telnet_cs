@@ -80,6 +80,14 @@ snapshotted per session — the table below marks which is which. Mutating
 `Settings` after `Start()` is supported; only the snapshotted rows apply
 to subsequently accepted sessions.
 
+`WaitForClientAsync` returns accept notifications in FIFO order. Unread
+notifications survive `Stop()` and a subsequent `Start()`, so a notification
+can refer to a closed session. Check `IsConnected` before using the session.
+
+Shutdown includes sessions returned by `AcceptTcpAsync` that are still
+awaiting `NegotiateAsync`. If status timer setup fails during startup,
+the new listener stays stopped.
+
 The opening preset is just `DO TTYPE` (when `RequestTerminalType`, on by
 default). It is sent by `AcceptSessionAsync` before it returns. To silence
 all server negotiation at once, set `DisableAllNegotiation`: the opening
@@ -233,13 +241,23 @@ list of `StatusReportItem(Verb, Option, Data)` — verb pairs carry
 `Data: null`, SB blocks carry the bytes — or null when none arrived.
 Display only: reports never affect negotiation state.
 
+For named ENVIRON requests, pass an encoded SEND payload as `types`.
+Each entry starts with VAR or USERVAR and can include an escaped name.
+The requester splits long payloads between complete entries and rejects
+an entry that cannot fit in one frame.
+
 ## Sessions, context, and timeouts
 
 Each session carries a `Context` (`TelnetSessionContext`): `ConnectedAtUtc`,
 `LastActivityUtc`/`Idle` (any inbound wire, even IAC-only, stamps activity; transmits never do),
-`CharsReceived`/`CharsSent` (raw wire bytes, negotiation frames included),
+`CharsReceived` and `CharsSent` (byte counts that include negotiation frames),
 an optional `Typescript` writer that records inbound text chunks only (writes are never recorded), and a
 `Properties` bag for your own per-session state.
+
+`CharsReceived` counts bytes as received, before MCCP decompression.
+`CharsSent` counts Telnet bytes after IAC escaping and before MCCP compression,
+matching telnetlib3. The `stats` command and status log use these counters for
+`rx` and `tx`.
 
 Idle handling: `IdleTimeout` (default 300 s; `InfiniteTimeSpan` or `<= 0`
 disables) writes `\r\nTimeout.\r\n` and closes the session. Setting `Timeout`

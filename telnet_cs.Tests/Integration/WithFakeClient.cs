@@ -34,46 +34,33 @@
         }
 
         [Fact]
-        public async Task TerminatedReadAsync_DelayedByte_ResolvesAfterSpin()
+        public async Task TerminatedReadAsync_DelayedByteBeforeDeadline_ReturnsTerminator()
         {
-            var millisecondsSpin = 5000;
-            var millisecondTolerance = 750;
+            var responseDelay = TimeSpan.FromMilliseconds(100);
             var hasResponded = false;
             Stopwatch stopwatch = new();
-            var byteStream = ArrangeByteStreamToRespondWithTerminationOnceAfterMillisecondSpin();
-
-            using (var sut = await Client.CreateAsync(byteStream, new TimeSpan(0, 0, 0, 0, 1), default))
+            var byteStream = A.Fake<IByteStream>();
+            A.CallTo(() => byteStream.Connected).Returns(true);
+            A.CallTo(() => byteStream.Available).ReturnsLazily(() =>
+                !hasResponded && stopwatch.Elapsed >= responseDelay ? 1 : 0);
+            A.CallTo(() => byteStream.ReadByte()).ReturnsLazily(() =>
             {
-                stopwatch.Start();
-                await sut.TerminatedReadAsync(".", new TimeSpan(0, 0, 0, 3), millisecondsSpin);
-
-                stopwatch.Elapsed.Should().BeCloseTo(TimeSpan.FromMilliseconds(millisecondsSpin + millisecondTolerance), TimeSpan.FromMilliseconds(millisecondTolerance));
-            }
-
-            IByteStream ArrangeByteStreamToRespondWithTerminationOnceAfterMillisecondSpin()
-            {
-                byteStream = A.Fake<IByteStream>();
-                A.CallTo(() => byteStream.Connected).Returns(true);
-                A.CallTo(() => byteStream.Available).ReturnsLazily(() =>
+                if (hasResponded || stopwatch.Elapsed < responseDelay)
                 {
-                    if (stopwatch.ElapsedMilliseconds >= millisecondsSpin && !hasResponded)
-                    {
-                        return 1;
-                    }
+                    return -1;
+                }
 
-                    return 0;
-                });
-                A.CallTo(() => byteStream.ReadByte()).ReturnsLazily(() =>
-                {
-                    if (stopwatch.ElapsedMilliseconds >= millisecondsSpin && !hasResponded)
-                    {
-                        hasResponded = true;
-                    }
+                hasResponded = true;
+                return '.';
+            });
 
-                    return '.';
-                });
-                return byteStream;
-            }
+            using var client = await Client.CreateAsync(byteStream, TimeSpan.FromSeconds(2));
+            stopwatch.Start();
+
+            string result = await client.TerminatedReadAsync(".", TimeSpan.FromSeconds(2), 500);
+
+            Assert.Equal(".", result);
+            Assert.True(stopwatch.Elapsed >= responseDelay);
         }
 
         [Fact]

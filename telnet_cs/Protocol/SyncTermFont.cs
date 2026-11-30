@@ -66,8 +66,11 @@ public static class SyncTermFont
     /// the codec name for the Ps2 font ID, or null when no well-formed
     /// sequence — or no mapped ID — is present.
     /// </summary>
-    public static string? DetectEncoding(ReadOnlySpan<byte> data)
+    public static string? DetectEncoding(ReadOnlySpan<byte> data) => FindSelection(data, out _, out _);
+
+    internal static string? FindSelection(ReadOnlySpan<byte> data, out int start, out int end)
     {
+        start = end = 0;
         for (var i = 0; i + 1 < data.Length; i++)
         {
             if (data[i] != 0x1B || data[i + 1] != (byte)'[')
@@ -94,6 +97,8 @@ public static class SyncTermFont
 
             if (pos + 1 < data.Length && data[pos] == 0x20 && data[pos + 1] == (byte)'D')
             {
+                start = i;
+                end = pos + 2;
                 return FontEncodings.TryGetValue(fontId, out var name) ? name : null;
             }
         }

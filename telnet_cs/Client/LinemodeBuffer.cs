@@ -97,7 +97,9 @@ public sealed class LinemodeBuffer
                     return new LinemodeEdit(string.Empty, null);
                 }
 
-                line.Remove(line.Length - 1, 1);
+                int last = line.Length - 1;
+                int length = last > 0 && char.IsSurrogatePair(line[last - 1], line[last]) ? 2 : 1;
+                line.Length -= length;
                 return new LinemodeEdit("\b \b", null);
 
             case var eraseLine when eraseLine == SlcValue(LinemodeProtocol.SlcEraseLine):

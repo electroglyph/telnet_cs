@@ -16,6 +16,8 @@
 
 ### Fixed
 
+- Clarified that server transmit statistics count Telnet bytes before MCCP
+  compression and that accept notifications survive listener restarts.
 - `CharsetProtocol` separator selection scans printable ASCII past the
   documented fallbacks instead of returning a colliding space, so
   exhaustive offers still round-trip; MSSP byte caps now cover MSSP
@@ -29,6 +31,25 @@
   doubles converted inexactly); TTYPE cycling tests assert the returned
   chain with a timeout that survives loaded schedulers instead of an
   exact SEND count that raced the background pump.
+
+## [0.20.1] - 2026-11-29
+
+### Fixed
+
+- Preserve incremental decoding across reads and flush pending text at EOF.
+- Retain the accepted client CHARSET and preserve SyncTERM font selectors and their encoding.
+- Leave option negotiation retryable after cancellation and coalesce duplicate concurrent NAWS refreshes.
+- Preserve pipelined text in every terminated-read overload, scope CR NUL normalization to the result, and enforce the overall deadline.
+- Honor cancellation during client creation and exact reads. Return immediately for zero-length exact reads.
+- Complete active reads safely when a Go-Ahead callback disposes the client.
+- Close split-accepted sessions on listener shutdown and keep startup atomic when timer setup fails.
+- Enforce the REPL limit per edited line, including when commands arrive together.
+- Reject further MCCP output after a failed compressed write.
+- Erase supplementary LINEMODE characters as a unit and isolate input filter tables from caller mutations.
+- Honor standard encoder fallback settings, bound pending and replacement output, and respect Big5-BBS string slices.
+- Preserve fuzz corpus samples across runs.
+- Read collector replies despite buffered application text and report canceled LFLOW sends accurately.
+- Keep ENVIRON request entries intact across frame boundaries.
 
 ## [0.19.0] - 2026-09-18
 

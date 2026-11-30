@@ -52,7 +52,9 @@ public sealed class InputFilter
     /// <c>_INPUT_SEQ_XLAT["atascii"]</c>): CSI + SS3 arrows, <c>3~</c>
     /// delete → backspace, TAB → ATASCII tab.
     /// </summary>
-    public static IReadOnlyList<KeyValuePair<byte[], byte[]>> AtasciiSequences { get; } = BuildSequences(
+    public static IReadOnlyList<KeyValuePair<byte[], byte[]>> AtasciiSequences => CopySequences(atasciiSequences).AsReadOnly();
+
+    private static readonly IReadOnlyList<KeyValuePair<byte[], byte[]>> atasciiSequences = BuildSequences(
       ([0x1B, 0x5B, 0x41], [0x1C]),
       ([0x1B, 0x5B, 0x42], [0x1D]),
       ([0x1B, 0x5B, 0x43], [0x1F]),
@@ -69,7 +71,9 @@ public sealed class InputFilter
     /// <c>_INPUT_SEQ_XLAT["petscii"]</c>): CSI + SS3 arrows, <c>3~</c>
     /// delete → DEL, home, insert.
     /// </summary>
-    public static IReadOnlyList<KeyValuePair<byte[], byte[]>> PetsciiSequences { get; } = BuildSequences(
+    public static IReadOnlyList<KeyValuePair<byte[], byte[]>> PetsciiSequences => CopySequences(petsciiSequences).AsReadOnly();
+
+    private static readonly IReadOnlyList<KeyValuePair<byte[], byte[]>> petsciiSequences = BuildSequences(
       ([0x1B, 0x5B, 0x41], [0x91]),
       ([0x1B, 0x5B, 0x42], [0x11]),
       ([0x1B, 0x5B, 0x43], [0x1D]),
@@ -97,11 +101,9 @@ public sealed class InputFilter
       IReadOnlyDictionary<byte, byte>? singleBytes = null,
       TimeSpan? escapeDelay = null)
     {
-        this.sequences = sequences is null ? [] : [.. sequences];
+        this.sequences = sequences is null ? [] : CopySequences(sequences);
         foreach (var entry in this.sequences)
         {
-            ArgumentNullException.ThrowIfNull(entry.Key);
-            ArgumentNullException.ThrowIfNull(entry.Value);
             if (entry.Key.Length == 0)
             {
                 throw new ArgumentException("Sequence keys must be non-empty.", nameof(sequences));
@@ -123,7 +125,7 @@ public sealed class InputFilter
     /// <param name="escapeDelay">The ESC-delay hint. Null selects <see cref="DefaultEscapeDelay"/>.</param>
     /// <returns>The filter.</returns>
     public static InputFilter CreateAtascii(TimeSpan? escapeDelay = null) =>
-      new(AtasciiSequences, AtasciiSingleBytes, escapeDelay);
+      new(atasciiSequences, AtasciiSingleBytes, escapeDelay);
 
     /// <summary>
     /// Creates a PETSCII filter (single-byte + sequence maps).
@@ -131,7 +133,7 @@ public sealed class InputFilter
     /// <param name="escapeDelay">The ESC-delay hint. Null selects <see cref="DefaultEscapeDelay"/>.</param>
     /// <returns>The filter.</returns>
     public static InputFilter CreatePetscii(TimeSpan? escapeDelay = null) =>
-      new(PetsciiSequences, PetsciiSingleBytes, escapeDelay);
+      new(petsciiSequences, PetsciiSingleBytes, escapeDelay);
 
     /// <summary>
     /// Gets the ESC-delay hint.
@@ -166,6 +168,19 @@ public sealed class InputFilter
     /// </summary>
     /// <returns>The translated bytes.</returns>
     public byte[] Flush() => Drain(holdPartial: false);
+
+    private static List<KeyValuePair<byte[], byte[]>> CopySequences(IEnumerable<KeyValuePair<byte[], byte[]>> source)
+    {
+        List<KeyValuePair<byte[], byte[]>> copy = [];
+        foreach (var entry in source)
+        {
+            ArgumentNullException.ThrowIfNull(entry.Key);
+            ArgumentNullException.ThrowIfNull(entry.Value);
+            copy.Add(new([.. entry.Key], [.. entry.Value]));
+        }
+
+        return copy;
+    }
 
     private static IReadOnlyList<KeyValuePair<byte[], byte[]>> BuildSequences(params ReadOnlySpan<(byte[] From, byte[] To)> entries)
     {

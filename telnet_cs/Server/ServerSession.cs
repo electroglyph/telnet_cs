@@ -273,7 +273,18 @@ public partial class ServerSession : TelnetSessionBase
 
                 // Deferred opening negotiation (WILL ECHO, DO
                 // NEW_ENVIRON, encoding check) armed by this read.
-                await FlushDeferredNegotiationAsync(linked.Token, backgroundPass).ConfigureAwait(false);
+                if (!linked.IsCancellationRequested)
+                {
+                    try
+                    {
+                        await FlushDeferredNegotiationAsync(linked.Token, backgroundPass).ConfigureAwait(false);
+                    }
+                    catch (OperationCanceledException) when (linked.IsCancellationRequested)
+                    {
+                        // The read already consumed this text. Return it to the caller.
+                    }
+                }
+
                 return result;
             }
             catch (OperationCanceledException)
@@ -292,6 +303,7 @@ public partial class ServerSession : TelnetSessionBase
                 activeReadHandler = null;
                 sbResumeState = handler.SbResumeState;
                 framingState = handler.FramingState;
+                TextDecoderState = handler.TextDecoderState;
                 // Raw wire bytes the handler pulled (negotiation
                 // frames included) and wrote (replies, echo-back)
                 // count here; decoded text never does. Inbound bytes —
@@ -401,6 +413,7 @@ public partial class ServerSession : TelnetSessionBase
         handler.Negotiation = Negotiation;
         handler.StormGuard = stormGuard;
         handler.TextEncoding = Settings.TextEncoding;
+        handler.TextDecoderState = TextDecoderState;
         handler.Log = Settings.Log;
         // The accepted socket's TLS flag gates MCCP (refused over TLS).
         handler.IsTlsActive = IsTls;

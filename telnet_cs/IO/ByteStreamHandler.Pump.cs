@@ -106,10 +106,8 @@ public partial class ByteStreamHandler
     }
 
     /// <summary>
-    /// Writes <paramref name="count"/> bytes to the peer and accounts
-    /// them as outbound wire bytes. The single choke point for every
-    /// handler reply, so session counters match the reference
-    /// <c>len(buf)</c> transmit accounting.
+    /// Writes a Telnet frame and accounts for its <paramref name="count"/>
+    /// bytes before MCCP compression, matching telnetlib3's transmit accounting.
     /// </summary>
     private async Task WriteWireAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
     {

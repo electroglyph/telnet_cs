@@ -105,9 +105,9 @@ public abstract partial class TelnetSessionBase
     {
         if (disposing)
         {
+            // Active callbacks can dispose their session while a read or write
+            // still owns a gate. These semaphores never allocate a wait handle.
             ByteStream.Close();
-            sendRateLimit.Dispose();
-            readRateLimit.Dispose();
             cancellationRegistration.Dispose();
             if (!internalCancellation.IsCancellationRequested)
             {

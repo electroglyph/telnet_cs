@@ -172,10 +172,12 @@ public interface IClient : IBaseClient
     /// plain reads until enough data arrives. Surplus past
     /// <paramref name="count"/> is stashed for the next read.
     /// </summary>
-    /// <param name="count">The exact number of characters to read.</param>
+    /// <param name="count">The number of UTF-16 code units to read. Zero returns an empty string immediately.</param>
     /// <param name="timeout">The maximum time to wait.</param>
     /// <param name="cancellationToken">Token to cancel the read.</param>
     /// <returns>Exactly <paramref name="count"/> characters.</returns>
+    /// <exception cref="ArgumentOutOfRangeException">The count is negative.</exception>
+    /// <exception cref="OperationCanceledException">The caller canceled the read.</exception>
     /// <exception cref="EndOfStreamException">The stream ended first.</exception>
     /// <exception cref="TimeoutException">The deadline lapsed first.</exception>
     Task<string> ReadExactlyAsync(int count, TimeSpan timeout, CancellationToken cancellationToken = default);

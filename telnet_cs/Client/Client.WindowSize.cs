@@ -19,27 +19,31 @@ public partial class Client
     /// </summary>
     /// <param name="cancellationToken">A token to cancel the send.</param>
     /// <returns>An awaitable Task.</returns>
-    public async Task RefreshWindowSizeAsync(CancellationToken cancellationToken = default)
+    public Task RefreshWindowSizeAsync(CancellationToken cancellationToken = default)
     {
-        if (!Negotiation.IsEnabledByUs((int)Options.WindowSize))
-        {
-            return;
-        }
-
         var size = NawsProtocol.GetEffectiveSize(Settings.WindowWidth, Settings.WindowHeight);
-        if (_lastSentNaws == size)
-        {
-            return;
-        }
+        return SendFrameLockedAsync(
+            () =>
+            {
+                lock (nawsLock)
+                {
+                    return Negotiation.IsEnabledByUs((int)Options.WindowSize) && lastSentNaws != size
+                        ? NawsProtocol.BuildSubnegotiation(size.Width, size.Height)
+                        : null;
+                }
+            },
+            cancellationToken,
+            _ => RecordNawsSize(size.Width, size.Height));
+    }
 
-        var frame = NawsProtocol.BuildSubnegotiation(size.Width, size.Height);
-        if (await SendFrameLockedAsync(frame, cancellationToken).ConfigureAwait(false))
+    private void RecordNawsSize(ushort width, ushort height)
+    {
+        lock (nawsLock)
         {
-            _lastSentNaws = size;
+            lastSentNaws = (width, height);
         }
     }
 
-    private void RecordNawsSize(ushort width, ushort height) => _lastSentNaws = (width, height);
-
-    private (ushort Width, ushort Height)? _lastSentNaws;
+    private readonly Lock nawsLock = new();
+    private (ushort Width, ushort Height)? lastSentNaws;
 }

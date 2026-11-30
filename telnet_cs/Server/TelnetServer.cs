@@ -20,6 +20,8 @@ public sealed partial class TelnetServer : IDisposable
     private readonly TelnetServerOptions options;
     private readonly Lock statusLock = new();
     private readonly List<SessionRecord> sessions = [];
+    private readonly HashSet<ServerSession> pendingSessions = [];
+    private long listenerGeneration;
     private readonly System.Threading.Channels.Channel<ServerSession> newClients =
         System.Threading.Channels.Channel.CreateBounded<ServerSession>(
             new System.Threading.Channels.BoundedChannelOptions(1000)
@@ -126,53 +128,70 @@ public sealed partial class TelnetServer : IDisposable
         ArgumentOutOfRangeException.ThrowIfNegative(options.MaxDecompressionRatio);
         ArgumentOutOfRangeException.ThrowIfNegative(options.MaxCompressedBytes);
         ArgumentOutOfRangeException.ThrowIfLessThan(options.MaxLoginAttempts, 1);
-        listener.Start(options.Backlog);
-        boundPort = ((IPEndPoint)listener.LocalEndpoint).Port;
-        if (options.StatusInterval is { } interval && interval > TimeSpan.Zero && statusTimer is null)
+        lock (statusLock)
         {
-            statusTimer = new(static state => (state as TelnetServer ?? throw new InvalidOperationException("Status timer state must be the owning TelnetServer.")).ReportStatus(), this, interval, interval);
+            ObjectDisposedException.ThrowIf(disposed, this);
+            Timer? timer = null;
+            if (statusTimer is null && options.StatusInterval is { } interval && interval > TimeSpan.Zero)
+            {
+                timer = new(_ => ReportStatus(), null, interval, interval);
+            }
+
+            try
+            {
+                listener.Start(options.Backlog);
+                boundPort = ((IPEndPoint)listener.LocalEndpoint).Port;
+                statusTimer ??= timer;
+            }
+            catch
+            {
+                timer?.Dispose();
+                throw;
+            }
         }
     }
 
     /// <summary>
-    /// Stops listening and closes accepted sessions (the reference
-    /// <c>Server.close</c> closes the listener plus every protocol
-    /// transport). Clears the bound port back to 0 and stops the status
-    /// timer; <see cref="Start"/> re-arms both. Sessions stay
-    /// caller-owned: dispose them as usual.
+    /// Stops listening, closes accepted sessions, including sessions awaiting
+    /// negotiation, and clears the bound port. <see cref="Start"/> re-arms
+    /// the listener and status timer. Callers retain ownership of sessions.
     /// </summary>
-    public void Stop()
-    {
-        var timer = System.Threading.Interlocked.Exchange(ref statusTimer, null);
-        if (timer is not null)
-        {
-            timer.Change(System.Threading.Timeout.InfiniteTimeSpan, System.Threading.Timeout.InfiniteTimeSpan);
-            timer.Dispose();
-        }
+    public void Stop() => StopListener(disposing: false);
 
-        boundPort = 0;
-        listener.Stop();
-        CloseAcceptedSessions();
-    }
-
-    private void CloseAcceptedSessions()
+    private void StopListener(bool disposing)
     {
         List<ServerSession> live;
         lock (statusLock)
         {
-            live = [with(capacity: sessions.Count)];
-            for (int i = sessions.Count - 1; i >= 0; i--)
+            if (disposed)
             {
-                if (sessions[i].Session.TryGetTarget(out var session))
+                return;
+            }
+
+            disposed = disposing;
+            listenerGeneration++;
+            statusTimer?.Dispose();
+            statusTimer = null;
+            boundPort = 0;
+            listener.Stop();
+            live = [.. pendingSessions];
+            pendingSessions.Clear();
+            foreach (var record in sessions)
+            {
+                if (record.Session.TryGetTarget(out var session))
                 {
                     live.Add(session);
                 }
             }
 
             sessions.Clear();
+            if (disposing)
+            {
+                newClients.Writer.TryComplete();
+            }
         }
 
-#pragma warning disable CA1031 // Do not catch general exception types
+#pragma warning disable CA1031 // A failed close must not prevent the remaining transports from closing.
         foreach (var session in live)
         {
             try
@@ -192,6 +211,8 @@ public sealed partial class TelnetServer : IDisposable
     /// <c>wait_for_client</c>): every <see cref="AcceptSessionAsync"/>
     /// enqueues its session on a bounded (1000, newest-dropped) queue
     /// that this drains in accept order (oldest-first FIFO).
+    /// Queued notifications survive <see cref="Stop"/> and <see cref="Start"/>,
+    /// so a notification can refer to a session that has since closed.
     /// Ownership: <see cref="AcceptSessionAsync"/> returns ownership and
     /// additionally offers a notification to this queue. An accept-loop
     /// that discards the return value and transfers ownership via this
@@ -200,7 +221,7 @@ public sealed partial class TelnetServer : IDisposable
     /// session stays connected even when its notification is dropped.
     /// </summary>
     /// <param name="cancellationToken">A token to cancel the wait.</param>
-    /// <returns>The next accepted session.</returns>
+    /// <returns>The session from the next accept notification.</returns>
     public Task<ServerSession> WaitForClientAsync(CancellationToken cancellationToken = default)
     {
         return newClients.Reader.ReadAsync(cancellationToken).AsTask();
@@ -240,22 +261,5 @@ public sealed partial class TelnetServer : IDisposable
     /// <summary>
     /// Stops listening and closes accepted sessions.
     /// </summary>
-    public void Dispose()
-    {
-        if (!disposed)
-        {
-            disposed = true;
-            var timer = System.Threading.Interlocked.Exchange(ref statusTimer, null);
-            if (timer is not null)
-            {
-                timer.Change(System.Threading.Timeout.InfiniteTimeSpan, System.Threading.Timeout.InfiniteTimeSpan);
-                timer.Dispose();
-            }
-
-            boundPort = 0;
-            listener.Stop();
-            CloseAcceptedSessions();
-            newClients.Writer.TryComplete();
-        }
-    }
+    public void Dispose() => StopListener(disposing: true);
 }

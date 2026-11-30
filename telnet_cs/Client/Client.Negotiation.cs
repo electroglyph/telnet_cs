@@ -84,7 +84,7 @@ public partial class Client
     /// <param name="cancellationToken">A token to cancel the send.</param>
     public Task RequestEnableAsync(Options telnetOption, CancellationToken cancellationToken = default)
     {
-        return SendRequestAsync(ResolveEnableRequest(Negotiation, telnetOption), telnetOption, cancellationToken);
+        return SendNegotiationRequestAsync(() => ResolveEnableRequest(Negotiation, telnetOption), telnetOption, cancellationToken);
     }
 
     /// <summary>
@@ -96,7 +96,7 @@ public partial class Client
     /// <param name="cancellationToken">A token to cancel the send.</param>
     public Task RequestDisableAsync(Options telnetOption, CancellationToken cancellationToken = default)
     {
-        return SendRequestAsync(ResolveDisableRequest(Negotiation, telnetOption), telnetOption, cancellationToken);
+        return SendNegotiationRequestAsync(() => ResolveDisableRequest(Negotiation, telnetOption), telnetOption, cancellationToken);
     }
 
     /// <summary>
@@ -112,17 +112,6 @@ public partial class Client
     /// <param name="cancellationToken">A token to cancel the send.</param>
     public Task SendTimingMarkAsync(CancellationToken cancellationToken = default)
     {
-        return SendRequestAsync(ResolveEnableRequest(Negotiation, Options.TimingMark), Options.TimingMark, cancellationToken);
-    }
-
-    private async Task SendRequestAsync(Commands? verb, Options option, CancellationToken cancellationToken)
-    {
-        if (verb is null)
-        {
-            return;
-        }
-
-        byte[] frame = [(byte)Commands.InterpretAsCommand, (byte)verb.Value, (byte)option];
-        await SendFrameLockedAsync(frame, cancellationToken).ConfigureAwait(false);
+        return SendNegotiationRequestAsync(() => ResolveEnableRequest(Negotiation, Options.TimingMark), Options.TimingMark, cancellationToken);
     }
 }

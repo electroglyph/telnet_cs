@@ -55,8 +55,16 @@ public partial class TelnetServer
 #pragma warning disable CA2000 // Ownership of the socket transfers to the session on success; the catch releases it otherwise (including the half-built TLS wrapper: its factory releases the SslStream on handshake failure, and the raw accept is always disposed below).
     public async Task<ServerSession> AcceptTcpAsync(CancellationToken cancellationToken = default)
     {
-        ObjectDisposedException.ThrowIf(disposed, this);
-        var accepted = await listener.AcceptTcpClientAsync(cancellationToken).ConfigureAwait(false);
+        long generation;
+        ValueTask<System.Net.Sockets.TcpClient> accept;
+        lock (statusLock)
+        {
+            ObjectDisposedException.ThrowIf(disposed, this);
+            generation = listenerGeneration;
+            accept = listener.AcceptTcpClientAsync(cancellationToken);
+        }
+
+        var accepted = await accept.ConfigureAwait(false);
         DateTime acceptEntryUtc = DateTime.UtcNow;
         TimeSpan handshakeTimeout = options.HandshakeTimeout;
         bool handshakeEnabled = handshakeTimeout != System.Threading.Timeout.InfiniteTimeSpan && handshakeTimeout > TimeSpan.Zero;
@@ -277,11 +285,21 @@ public partial class TelnetServer
             // The preset goes out in NegotiateAsync, not here: the
             // caller owns the session from this point and may inspect it
             // (or abandon it via Dispose, releasing the reservation).
-            string key = reservationKey;
-            session.SetPendingNegotiation(
-                this,
-                new PendingNegotiation(key, endpoint, isTls, handshakeDeadlineUtc, handshakeEnabled),
-                () => ReleaseReservation(key));
+            lock (statusLock)
+            {
+                if (generation != listenerGeneration)
+                {
+                    throw new InvalidOperationException("The listener stopped during the accept.");
+                }
+
+                var pendingSession = session;
+                pendingSession.SetPendingNegotiation(
+                    this,
+                    new PendingNegotiation(reservationKey, endpoint, isTls, handshakeDeadlineUtc, handshakeEnabled),
+                    () => ReleaseReservation(reservationKey, pendingSession));
+                pendingSessions.Add(pendingSession);
+            }
+
             return session;
         }
         catch
@@ -359,7 +377,7 @@ public partial class TelnetServer
         catch (OperationCanceledException) when (pending.HandshakeEnabled && IsHandshakeTimeout(cancellationToken, presetDeadline))
         {
             LogOutsideLock($"handshake-timeout: endpoint={pending.Endpoint}");
-            ReleaseReservation(pending.ReservationIpKey);
+            ReleaseReservation(pending.ReservationIpKey, session);
             session.Dispose();
             throw new TimeoutException($"handshake-timeout: endpoint {pending.Endpoint}.");
         }
@@ -367,13 +385,26 @@ public partial class TelnetServer
         {
             // The claim consumed the dispose hook, so this release is
             // exactly once; disposal cannot re-release.
-            ReleaseReservation(pending.ReservationIpKey);
+            ReleaseReservation(pending.ReservationIpKey, session);
             session.Dispose();
             throw;
         }
 
-        ConvertReservation(pending.ReservationIpKey, session, pending.Endpoint, pending.IsTls);
-        if (!newClients.Writer.TryWrite(session))
+        bool tracked;
+        bool offered;
+        lock (statusLock)
+        {
+            tracked = ConvertReservation(pending.ReservationIpKey, session, pending.Endpoint, pending.IsTls);
+            offered = tracked && newClients.Writer.TryWrite(session);
+        }
+
+        if (!tracked)
+        {
+            session.Dispose();
+            throw new InvalidOperationException("The listener stopped during negotiation.");
+        }
+
+        if (!offered)
         {
             Interlocked.Increment(ref queueDropped);
             LogOutsideLock($"over-capacity: queue-drop endpoint={pending.Endpoint}");

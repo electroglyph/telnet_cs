@@ -74,7 +74,7 @@ public partial class ByteStreamHandler
         // nothing held and returns empty the same way).
         if (!byteStream.Connected && !IsResponsePending)
         {
-            return string.Empty;
+            return DecodeText([], flush: true);
         }
 
         // A pre-cancelled read throws (reference _wait_for_data parity)
@@ -110,7 +110,7 @@ public partial class ByteStreamHandler
             // partial response instead of throwing.
         }
 
-        var read = DecodeResult(sb, rawBytes);
+        var read = DecodeResult(CollectionsMarshal.AsSpan(rawBytes), !byteStream.Connected && !IsResponsePending);
 
         if (LocalEchoEnabled)
         {
@@ -120,78 +120,56 @@ public partial class ByteStreamHandler
         return read;
     }
 
-    private string DecodeResult(StringBuilder sb, List<byte> rawBytes)
+    private string DecodeResult(ReadOnlySpan<byte> bytes, bool flush)
     {
-        ApplySyncTermFont(CollectionsMarshal.AsSpan(rawBytes));
-        if (TextEncoding is not null)
+        StringBuilder? switches = null;
+        while (!IsServerRole && SyncTermFont.FindSelection(bytes, out int start, out int end) is { } name &&
+            SyncTermFont.ResolveEncoding(name) is { } encoding)
         {
-            // Persistent incremental decoder (reference stream_reader
-            // parity): a multibyte sequence split across reads buffers
-            // its lead instead of decoding art immediately. The decoder
-            // is replaced whenever the encoding changes.
-            if (textDecoder is null || !ReferenceEquals(textDecoderEncoding, TextEncoding))
+            ForceBinaryDecoding = true;
+            if (TextEncoding is not null && !AllowSyncTermEncodingSwitch)
             {
-                textDecoder = TextEncoding.GetDecoder();
-                textDecoderEncoding = TextEncoding;
+                break;
             }
 
-            ReadOnlySpan<byte> bytes = CollectionsMarshal.AsSpan(rawBytes);
-            char[] rented = ArrayPool<char>.Shared.Rent(TextEncoding.GetMaxCharCount(bytes.Length));
-            try
-            {
-                int count = textDecoder.GetChars(bytes, rented, flush: false);
-                return new string(rented, 0, count);
-            }
-            finally
-            {
-                ArrayPool<char>.Shared.Return(rented);
-            }
+            switches ??= new();
+            switches.Append(DecodeText(bytes[..start], flush: true));
+            switches.Append(Encoding.ASCII.GetString(bytes[start..end]));
+            TextEncoding = encoding;
+            SyncTermFontDetected?.Invoke(name);
+            bytes = bytes[end..];
         }
 
-        return sb.ToString();
+        string tail = DecodeText(bytes, flush);
+        return switches is null ? tail : switches.Append(tail).ToString();
     }
 
-    /// <summary>
-    /// Scans inbound bytes for a SyncTERM font-selection sequence and
-    /// adopts its encoding for subsequent reads — client role only. A
-    /// server must never let peer bytes reconfigure its decoding: server
-    /// decoding is set by negotiation and explicit configuration alone,
-    /// so the sequence stays inert data there (reference parity:
-    /// <c>server_base.py</c> has no font scan). An explicitly configured
-    /// <see cref="ByteStreamHandler.TextEncoding"/> always wins; the
-    /// sequence itself stays in the data stream untouched. A detected
-    /// switch always latches binary decoding (reference parity:
-    /// <c>client_base.py</c> sets <c>force_binary</c> even when an explicit
-    /// encoding ignores the switch), so the new 8-bit font is not gated
-    /// through 7-bit stripping.
-    /// </summary>
-    private void ApplySyncTermFont(ReadOnlySpan<byte> raw)
+    private string DecodeText(ReadOnlySpan<byte> bytes, bool flush)
     {
-        if (IsServerRole || raw.IsEmpty)
+        if (TextEncoding is not { } encoding)
         {
-            return;
+            TextDecoderState = default;
+            return Encoding.Latin1.GetString(bytes);
         }
 
-        var name = SyncTermFont.DetectEncoding(raw);
-        if (name is null)
+        var decoder = ReferenceEquals(TextDecoderState.Encoding, encoding) ? TextDecoderState.Decoder : null;
+        if (decoder is null && bytes.IsEmpty)
         {
-            return;
+            return string.Empty;
         }
 
-        var encoding = SyncTermFont.ResolveEncoding(name);
-        if (encoding is null)
+        decoder ??= encoding.GetDecoder();
+        TextDecoderState = flush ? default : (encoding, decoder);
+        char[] rented = ArrayPool<char>.Shared.Rent(encoding.GetMaxCharCount(bytes.Length));
+        try
         {
-            return;
+            int count = decoder.GetChars(bytes, rented, flush);
+            return new string(rented, 0, count);
         }
-
-        ForceBinaryDecoding = true;
-        if (TextEncoding is not null)
+        finally
         {
-            return;
+            ArrayPool<char>.Shared.Return(rented);
         }
-
-        TextEncoding = encoding;
-        SyncTermFontDetected?.Invoke(name);
     }
 
     private static int ClampReceiveTimeout(TimeSpan timeout)
