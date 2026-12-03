@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.21.0] - 2026-12-02
+
 ### Added
 
 - Client and server sessions can enable a printable AYT reply with `AnswerAreYouThere`.
@@ -9,9 +11,7 @@
 ### Changed
 
 - Batch ordinary TCP and inflated text runs and decode directly from one byte buffer.
-
 - Use SharpZipLib stream boundaries for zlib and raw MCCP input, removing the separate DEFLATE parser.
-
 - Retargeted to .NET 11 only (C# 15): `TargetFramework net11.0`, CI on
   the 11.0 SDK, docs updated.
 - Modernized to C# 15 idioms with no wire, preset, or default changes:
@@ -25,7 +25,6 @@
 ### Fixed
 
 - Restart command parsing at IAC when an option negotiation is interrupted.
-
 - Clarified that server transmit statistics count Telnet bytes before MCCP
   compression and that accept notifications survive listener restarts.
 - `CharsetProtocol` separator selection scans printable ASCII past the
