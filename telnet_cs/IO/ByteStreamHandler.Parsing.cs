@@ -473,28 +473,7 @@ public partial class ByteStreamHandler
     {
         if (following is (int)Commands.Do or (int)Commands.Dont or (int)Commands.Will or (int)Commands.Wont)
         {
-            var innerOption = TryReadByte();
-            if (innerOption == -1)
-            {
-                // RFC 854 framing split: the inner option byte arrives
-                // with the continuation.
-                pendingVerb = following;
-                return;
-            }
-
-            while (innerOption == IacByte)
-            {
-                // IAC toggle in option position: the paired IAC is framing,
-                // the next byte is the real option.
-                innerOption = TryReadByte();
-                if (innerOption == -1)
-                {
-                    pendingVerb = following;
-                    return;
-                }
-            }
-
-            await ReplyToCommandWithOption(following, innerOption).ConfigureAwait(false);
+            await ReplyToCommand(following).ConfigureAwait(false);
             return;
         }
 
@@ -799,27 +778,7 @@ public partial class ByteStreamHandler
 
             if (verb is (int)Commands.Dont or (int)Commands.Wont or (int)Commands.Do or (int)Commands.Will)
             {
-                var stashedOption = TryReadByte();
-                if (stashedOption == -1)
-                {
-                    pendingVerb = verb;
-                    return true;
-                }
-
-                while (stashedOption == IacByte)
-                {
-                    // IAC toggle in option position (reference: the IAC
-                    // pair is framing, the byte after it is the real
-                    // option): consume the pair and re-read.
-                    stashedOption = TryReadByte();
-                    if (stashedOption == -1)
-                    {
-                        pendingVerb = verb;
-                        return true;
-                    }
-                }
-
-                await ReplyToCommandWithOption(verb, stashedOption).ConfigureAwait(false);
+                await ReplyToCommand(verb).ConfigureAwait(false);
                 return true;
             }
 
@@ -887,18 +846,6 @@ public partial class ByteStreamHandler
 
                 pushbackByte = sbFollowing;
                 return true;
-            }
-
-            while (stashedVerb != (int)Commands.Subnegotiation && stashedOption == IacByte)
-            {
-                // IAC toggle in option position: consume the pair, the
-                // next byte is the real option.
-                stashedOption = TryReadByte();
-                if (stashedOption == -1)
-                {
-                    pendingVerb = stashedVerb;
-                    return false;
-                }
             }
 
             if (stashedVerb == (int)Commands.Subnegotiation)

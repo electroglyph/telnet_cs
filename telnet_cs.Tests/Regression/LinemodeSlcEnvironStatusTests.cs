@@ -336,15 +336,11 @@ namespace telnet_cs.Tests
         }
 
         [Fact]
-        public async Task IacWhereOptionBelongs_DroppedSilently()
+        public async Task ReadAsync_InterruptedOptionWithEscapedIac_DeliversLiteral()
         {
-            // A 0xFF byte where the option byte belongs toggles the IAC
-            // state, so DO's option byte becomes 251: the stack answers the
-            // resulting DO 251 with WONT 251 — matching the reference, which
-            // answers WONT 251 on the full 6-byte feed. No data surfaces.
-            var (output, stream) = await ReadHandlerOnceAsync(static _ => { }, 255, 253, 255, 255, 251, 255);
-            output.Should().BeEmpty();
-            stream.ByteWrites.Should().ContainSingle().Which.Should().Equal(new byte[] { 255, 252, 251 });
+            var (output, stream) = await ReadHandlerOnceAsync(static _ => { }, 255, 253, 255, 255);
+            output.Should().Be("\u00ff");
+            stream.ByteWrites.Should().BeEmpty();
         }
 
         [Fact]

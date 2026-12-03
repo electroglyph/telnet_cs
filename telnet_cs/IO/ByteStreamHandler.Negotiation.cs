@@ -173,25 +173,17 @@ public partial class ByteStreamHandler
             return;
         }
 
-        while (inputOption == IacByte)
-        {
-            // IAC toggle in option position (reference feed_byte: the IAC
-            // pair is framing and the command persists, so the byte after
-            // the pair is the real option — e.g. DO IAC IAC 0xFB answers
-            // the 0xFB option instead of going silent).
-            inputOption = TryReadByte();
-            if (inputOption == -1)
-            {
-                pendingVerb = inputVerb;
-                return;
-            }
-        }
-
         await ReplyToCommandWithOption(inputVerb, inputOption).ConfigureAwait(false);
     }
 
     private async Task ReplyToCommandWithOption(int inputVerb, int inputOption)
     {
+        if (inputOption == IacByte)
+        {
+            pendingIac = true;
+            return;
+        }
+
         WriteLog(Enum.GetName(typeof(Options), inputOption) ?? inputOption.ToString());
         // Every inbound WILL/WONT/DO/DONT counts toward the storm
         // window, even duplicates that already stay silent below.

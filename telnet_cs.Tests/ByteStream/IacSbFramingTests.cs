@@ -76,20 +76,31 @@ namespace telnet_cs.Tests
             writes.Should().BeEmpty();
         }
 
-        [Fact]
-        public async Task IacInOptionPosition_SixByteForm_AnswersWont()
+        [Theory]
+        [InlineData(0)]
+        [InlineData(1)]
+        [InlineData(2)]
+        [InlineData(3)]
+        [InlineData(4)]
+        public async Task ReadAsync_InterruptedOption_PreservesFollowingText(int split)
         {
-            // IAC in option position (six-byte form) dispatches and answers WONT, parking the trailing IAC.
-            // Reference: stream_writer.py:847-850 (3rd byte -> cmd,opt),
-            // :852-854 (handle_do dispatch), :2118-2125 (unknown option ->
-            // WONT + rejected_do).
-            // Repro (both roles, feed_byte trace): FF->iac, FD->cmd=DO,
-            // FF->iac/cmd=DO, FF->iac cleared/cmd=DO, FB->dispatch
-            // DO opt=0xFB -> sent=FF FC FB, FF->iac parked. Final
-            // inband=b'' sent=FF FC FB (IAC WONT 0xFB).
-            var (output, writes) = await ReadScriptedAsync(255, 253, 255, 255, 251, 255);
+            int[] wire = [255, 253, 255, 104, 105];
+            using ScriptedStream stream = new(wire[..split]);
+            using CancellationTokenSource cts = new();
+            using ByteStreamHandler handler = new(stream, cts, 1);
+            var first = await handler.ReadAsync(TimeSpan.FromMilliseconds(50));
+            stream.Enqueue(wire[split..]);
+            var second = await handler.ReadAsync(TimeSpan.FromMilliseconds(50));
+            (first + second).Should().Be("hi");
+            stream.ByteWrites.Should().BeEmpty();
+        }
+
+        [Fact]
+        public async Task ReadAsync_InterruptedNestedOption_DispatchesNewVerb()
+        {
+            var (output, writes) = await ReadScriptedAsync(255, 250, 24, 1, 255, 253, 255, 251, 104);
             output.Should().BeEmpty();
-            writes.Should().Equal(255, 252, 251);
+            writes.Should().Equal(255, 254, 104);
         }
     }
 }

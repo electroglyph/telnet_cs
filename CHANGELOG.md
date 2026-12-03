@@ -16,6 +16,8 @@
 
 ### Fixed
 
+- Restart command parsing at IAC when an option negotiation is interrupted.
+
 - Clarified that server transmit statistics count Telnet bytes before MCCP
   compression and that accept notifications survive listener restarts.
 - `CharsetProtocol` separator selection scans printable ASCII past the
