@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [0.21.1] - 2026-12-02
+
+### Changed
+
+- Buffer inflated MCCP output contiguously and copy ordinary text runs in bulk.
+
 ## [0.21.0] - 2026-12-02
 
 ### Added

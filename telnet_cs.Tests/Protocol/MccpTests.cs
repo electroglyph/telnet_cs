@@ -111,6 +111,68 @@ namespace telnet_cs.Tests
         }
 
         [Fact]
+        public async Task ReadAsync_MccpTextAroundFraming_DeliversTextAndResumesPlaintext()
+        {
+            string first = new('x', 4095);
+            string last = new('y', 8193);
+            byte[] payload = [.. Encoding.ASCII.GetBytes(first), 13, 0, 255, 241, 255, 255, .. Encoding.ASCII.GetBytes(last)];
+            int[] wire = [.. Mccp2Stream(ZlibCompress(payload)), (byte)'!'];
+            var (output, _, handler) = await ReadOnceAsync(h => h.EnableMccp = true, wire);
+            output.Should().Be(first + "\r\0\u00ff" + last + "!");
+            handler.Mccp2Active.Should().BeFalse();
+        }
+
+        [Fact]
+        public async Task ReadAsync_MccpTextWithSlcSnooping_DeliversInterruptCallback()
+        {
+            List<byte> functions = [];
+            string text = new string('x', 4096) + "\u0003" + new string('y', 4096);
+            var (output, _, _) = await ReadOnceAsync(h =>
+            {
+                h.EnableMccp = true;
+                h.Negotiation.ReceivedWill(1, agree: true);
+                h.Negotiation.ReceivedWill(3, agree: true);
+                h.SlcFunctionReceived = functions.Add;
+            }, Mccp2Stream(ZlibCompress(text)));
+
+            output.Should().Be(text);
+            functions.Should().Equal(3);
+        }
+
+        [Fact]
+        public void Feed_PartiallyDrainedOutput_CapsOnlyUnreadBytes()
+        {
+            using MccpDecompressor decoder = new() { MaxDecompressedBytes = 128 };
+            // A final stored DEFLATE block with 192 literal bytes.
+            byte[] payload = [.. Enumerable.Range(0, 192).Select(i => (byte)i)];
+            byte[] first = [1, 192, 0, 63, 255, .. payload[..128]];
+            foreach (byte value in first)
+            {
+                decoder.Feed(value);
+            }
+
+            List<byte> received = [];
+            for (int i = 0; i < 64; i++)
+            {
+                decoder.TryTakeReady(out byte value).Should().BeTrue();
+                received.Add(value);
+            }
+
+            foreach (byte value in payload.AsSpan(128))
+            {
+                decoder.Feed(value);
+            }
+
+            decoder.StreamEnded.Should().BeTrue();
+            while (decoder.TryTakeReady(out byte remaining))
+            {
+                received.Add(remaining);
+            }
+
+            received.Should().Equal(payload);
+        }
+
+        [Fact]
         public async Task CompressedHello_InflatesToPlaintext()
         {
             var fired = 0;

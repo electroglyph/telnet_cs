@@ -4,6 +4,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
+using System.Runtime.InteropServices;
 using ICSharpCode.SharpZipLib;
 using ICSharpCode.SharpZipLib.Zip.Compression;
 
@@ -25,7 +26,8 @@ using ICSharpCode.SharpZipLib.Zip.Compression;
 internal sealed class MccpDecompressor : IDisposable
 {
     private readonly MemoryStream input = new();
-    private readonly Queue<byte> ready = new();
+    private readonly List<byte> ready = [];
+    private int readyOffset;
     private readonly Queue<byte> trailing = new();
     private readonly byte[] scratch = new byte[4096];
 
@@ -92,7 +94,7 @@ internal sealed class MccpDecompressor : IDisposable
     /// <summary>
     /// Gets whether decompressed output is queued for reading.
     /// </summary>
-    public bool HasOutput => ready.Count > 0;
+    public bool HasOutput => readyOffset < ready.Count;
 
     /// <summary>
     /// Gets whether post-stream plaintext is queued for reading.
@@ -163,7 +165,7 @@ internal sealed class MccpDecompressor : IDisposable
             }
 
             Failed = true;
-            ready.Clear();
+            ClearOutput();
             return;
         }
 
@@ -179,10 +181,39 @@ internal sealed class MccpDecompressor : IDisposable
 
     internal void AppendTextRun(List<byte> destination)
     {
-        for (int count = 0; count < 4096 && ready.TryPeek(out byte value) && value is not (13 or 255); count++)
+        var unread = CollectionsMarshal.AsSpan(ready)[readyOffset..];
+        var window = unread[..Math.Min(unread.Length, 4096)];
+        int delimiter = window.IndexOfAny((byte)13, (byte)255);
+        int count = delimiter < 0 ? window.Length : delimiter;
+        destination.AddRange(window[..count]);
+        readyOffset += count;
+    }
+
+    private void AppendOutput(ReadOnlySpan<byte> bytes)
+    {
+        if (bytes.IsEmpty)
         {
-            destination.Add(ready.Dequeue());
+            return;
         }
+
+        if (!HasOutput)
+        {
+            ClearOutput();
+        }
+        else if (bytes.Length > ready.Capacity - ready.Count && readyOffset >= ready.Count - readyOffset)
+        {
+            // Reclaim a large consumed prefix before growing the buffer.
+            ready.RemoveRange(0, readyOffset);
+            readyOffset = 0;
+        }
+
+        ready.AddRange(bytes);
+    }
+
+    private void ClearOutput()
+    {
+        ready.Clear();
+        readyOffset = 0;
     }
 
     /// <summary>
@@ -192,9 +223,9 @@ internal sealed class MccpDecompressor : IDisposable
     /// <returns>True when a byte was queued.</returns>
     public bool TryTakeReady(out byte value)
     {
-        if (ready.Count is > 0)
+        if (HasOutput)
         {
-            value = ready.Dequeue();
+            value = ready[readyOffset++];
             return true;
         }
 
@@ -271,7 +302,7 @@ internal sealed class MccpDecompressor : IDisposable
             if ((buffer[0] & 0x0F) != 0x08 || header % 31 != 0)
             {
                 Failed = true;
-                ready.Clear();
+                ClearOutput();
             }
             else
             {
@@ -335,10 +366,7 @@ internal sealed class MccpDecompressor : IDisposable
                 input.Position = consumed;
                 var read = inflater.Read(scratch, 0, scratch.Length);
                 consumed = input.Position;
-                for (var i = 0; i < read; i++)
-                {
-                    ready.Enqueue(scratch[i]);
-                }
+                AppendOutput(scratch.AsSpan(0, read));
 
                 if (read > 0)
                 {
@@ -370,7 +398,7 @@ internal sealed class MccpDecompressor : IDisposable
             // Corrupt compressed data: drop everything queued (the reference
             // feeds the reader nothing) and let the caller DONT + resume raw.
             Failed = true;
-            ready.Clear();
+            ClearOutput();
         }
     }
 
@@ -391,10 +419,7 @@ internal sealed class MccpDecompressor : IDisposable
             {
                 read = decoder.Inflate(scratch);
                 consumed = length - decoder.RemainingInput;
-                for (int i = 0; i < read; i++)
-                {
-                    ready.Enqueue(scratch[i]);
-                }
+                AppendOutput(scratch.AsSpan(0, read));
 
                 totalOut += read;
                 if (CheckOutputCap())
@@ -416,7 +441,7 @@ internal sealed class MccpDecompressor : IDisposable
         }
         catch (SharpZipBaseException)
         {
-            ready.Clear();
+            ClearOutput();
             if (isZlib && !StrictZlib)
             {
                 isZlib = false;
@@ -456,18 +481,19 @@ internal sealed class MccpDecompressor : IDisposable
 
     private bool CheckOutputCap()
     {
-        if (MaxDecompressedBytes > 0 && ready.Count > MaxDecompressedBytes)
+        int outstanding = ready.Count - readyOffset;
+        if (MaxDecompressedBytes > 0 && outstanding > MaxDecompressedBytes)
         {
             try
             {
-                CapLog?.Invoke($"mccp-output-cap: outstanding={ready.Count} cap={MaxDecompressedBytes}");
+                CapLog?.Invoke($"mccp-output-cap: outstanding={outstanding} cap={MaxDecompressedBytes}");
             }
             catch
             {
             }
 
             Failed = true;
-            ready.Clear();
+            ClearOutput();
             return true;
         }
 
@@ -485,7 +511,7 @@ internal sealed class MccpDecompressor : IDisposable
             }
 
             Failed = true;
-            ready.Clear();
+            ClearOutput();
             return true;
         }
 
