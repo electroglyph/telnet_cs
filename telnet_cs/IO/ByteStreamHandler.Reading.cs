@@ -84,9 +84,7 @@ public partial class ByteStreamHandler
         // partial response via the catch below.
         internalCancellation.Token.ThrowIfCancellationRequested();
 
-        StringBuilder sb = new();
         List<byte> rawBytes = [];
-        List<int> opByteCounts = [];
         byteStream.ReceiveTimeout = ClampReceiveTimeout(timeout);
         var endInitialTimeout = DateTime.UtcNow.Add(timeout);
         var rollingTimeout = ExtendRollingTimeout(timeout);
@@ -94,14 +92,14 @@ public partial class ByteStreamHandler
         {
             do
             {
-                bool got = await RetrieveAndParseResponse(sb, rawBytes, opByteCounts).ConfigureAwait(false);
+                bool got = await RetrieveAndParseResponse(rawBytes).ConfigureAwait(false);
                 if (got)
                 {
                     rollingTimeout = ExtendRollingTimeout(timeout);
                 }
             }
             while (!IsCancellationRequested &&
-              await IsResponseAnticipated(IsInitialResponseReceived(sb), endInitialTimeout, rollingTimeout).ConfigureAwait(false));
+              await IsResponseAnticipated(rawBytes.Count > 0, endInitialTimeout, rollingTimeout).ConfigureAwait(false));
             LogIfTimeoutExpired(endInitialTimeout);
         }
         catch (OperationCanceledException)

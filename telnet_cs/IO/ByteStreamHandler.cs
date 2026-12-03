@@ -204,8 +204,7 @@ public partial class ByteStreamHandler : IByteStreamHandler
 
     /// <summary>
     /// Gets or sets the encoding used to decode received bytes. When null
-    /// (the default), the legacy <see cref="StringBuilder"/> accumulation is
-    /// returned verbatim for bit-identical behavior.
+    /// (the default), bytes are decoded as Latin-1.
     /// </summary>
     internal Encoding? TextEncoding { get; set; }
 
@@ -847,11 +846,6 @@ public partial class ByteStreamHandler : IByteStreamHandler
     private static bool IsTimeoutExpired(DateTime timeout)
     {
         return DateTime.UtcNow >= timeout;
-    }
-
-    private static bool IsInitialResponseReceived(StringBuilder sb)
-    {
-        return sb.Length > 0;
     }
 
     private void WriteLog(string message)

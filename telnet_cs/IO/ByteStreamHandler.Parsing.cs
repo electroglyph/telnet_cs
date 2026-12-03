@@ -1,6 +1,5 @@
 namespace telnet_cs.IO;
 
-using System.Text;
 using telnet_cs.Protocol;
 using telnet_cs.Transport;
 /// <summary>
@@ -12,11 +11,9 @@ public partial class ByteStreamHandler
     /// <summary>
     /// Separate TELNET commands from text. Handle non-printable characters.
     /// </summary>
-    /// <param name="sb">The incoming message.</param>
-    /// <param name="rawBytes">The raw data bytes backing <paramref name="sb"/> (used when <see cref="TextEncoding"/> is set).</param>
-    /// <param name="opByteCounts">Parallel to <paramref name="sb"/>: bytes of <paramref name="rawBytes"/> per appended char.</param>
+    /// <param name="rawBytes">The application data collected during this read.</param>
     /// <returns>True if response is pending.</returns>
-    private async Task<bool> RetrieveAndParseResponse(StringBuilder sb, List<byte> rawBytes, List<int> opByteCounts)
+    private async Task<bool> RetrieveAndParseResponse(List<byte> rawBytes)
     {
         // A corrupt MCCP stream arms its refusal from the sync byte path;
         // flush it at the async points around this pass (extension: the
@@ -27,7 +24,7 @@ public partial class ByteStreamHandler
         // Poll-gated and TCP-only, so fakes and pipes never see it; the urgent
         // byte itself is consumed by the probe, and in-band IAC DM (below)
         // ends the mode.
-        var synch = await RetrieveSynchDiscardAsync(sb, rawBytes, opByteCounts).ConfigureAwait(false);
+        var synch = await RetrieveSynchDiscardAsync(rawBytes).ConfigureAwait(false);
         if (synch.HasValue)
         {
             return synch.Value;
@@ -44,7 +41,7 @@ public partial class ByteStreamHandler
             sawCrAwaitingNul = false;
             if (followingCr == 0)
             {
-                AppendData(sb, rawBytes, opByteCounts, "\0");
+                AppendData(rawBytes, 0);
                 await FlushMccpShutdownAsync().ConfigureAwait(false);
                 return true;
             }
@@ -57,7 +54,7 @@ public partial class ByteStreamHandler
         if (!pushbackByte.HasValue && (pendingIac || pendingVerb.HasValue) && (MccpHasOutput || byteStream.Available > 0))
         {
             // RFC 854 command split across reads completes here.
-            if (await ResumePendingCommandAsync(sb, rawBytes, opByteCounts).ConfigureAwait(false))
+            if (await ResumePendingCommandAsync(rawBytes).ConfigureAwait(false))
             {
                 return true;
             }
@@ -69,7 +66,7 @@ public partial class ByteStreamHandler
         {
             // A bare IAC SB IAC stalled on an earlier read resumes here:
             // the newly arrived byte completes the empty-frame probe.
-            await PerformNegotiation(sb, rawBytes, opByteCounts).ConfigureAwait(false);
+            await PerformNegotiation(rawBytes).ConfigureAwait(false);
             return true;
         }
 
@@ -78,7 +75,7 @@ public partial class ByteStreamHandler
             // A subnegotiation stalled on an earlier read resumes here:
             // the newly arrived bytes continue its frame (telnetlib3
             // _sb_buffer parity) instead of being parsed as fresh input.
-            await PerformNegotiation(sb, rawBytes, opByteCounts).ConfigureAwait(false);
+            await PerformNegotiation(rawBytes).ConfigureAwait(false);
             return true;
         }
 
@@ -100,33 +97,33 @@ public partial class ByteStreamHandler
                     {
                         // Escaped literal data byte 255: one char + one raw byte,
                         // not the decimal string "255".
-                        AppendRecorded(sb, rawBytes, opByteCounts, (char)IacByte);
+                        rawBytes.Add((byte)IacByte);
                     }
                     else
                     {
-                        await InterpretNextAsCommand(sb, rawBytes, opByteCounts, inputVerb).ConfigureAwait(false);
+                        await InterpretNextAsCommand(rawBytes, inputVerb).ConfigureAwait(false);
                     }
 
-                    break;
-                case 1 or 2 or 3 or 4 or 5 or 6 or 7 or 8 or 11 or 12 or 21 or 31:
-                    // NVT control bytes are data, not commands: forward them
-                    // verbatim so the byte stream round-trips exactly. No
-                    // expansions ("^C", "NAK: ..." text), no drops (BEL,
-                    // ACK), no wire side effects (ENQ must not emit an
-                    // unsolicited ACK), and no destructive editing (BS must
-                    // not delete already-delivered bytes) — any terminal
-                    // presentation belongs in a layer above this parser.
-                    // CR keeps its RFC 854 handling in the next case.
-                    AppendData(sb, rawBytes, opByteCounts, (char)input);
                     break;
                 case 13: // Carriage Return: CR is delivered now; a following
                     // NUL is preserved as data by the raw path (the line
                     // layer collapses CR NUL to CR). CR LF stays CR LF.
-                    AppendData(sb, rawBytes, opByteCounts, "\r");
+                    AppendData(rawBytes, 13);
                     sawCrAwaitingNul = true;
                     break;
                 default:
-                    AppendData(sb, rawBytes, opByteCounts, (char)input);
+                    AppendData(rawBytes, (byte)input);
+                    if (!IsSlcSnoopActive())
+                    {
+                        if (MccpStream is { HasOutput: true } mccp)
+                        {
+                            mccp.AppendTextRun(rawBytes);
+                        }
+                        else if (MccpStream is null && byteStream is TcpByteStream tcp)
+                        {
+                            InboundWireBytes += tcp.AppendBufferedText(rawBytes);
+                        }
+                    }
                     break;
             }
 
@@ -137,52 +134,10 @@ public partial class ByteStreamHandler
         return false;
     }
 
-    private static void AppendRecorded(StringBuilder sb, List<byte> rawBytes, List<int> opByteCounts, string text)
+    private void AppendData(List<byte> rawBytes, byte value)
     {
-        sb.Append(text);
-        rawBytes.AddRange(Encoding.ASCII.GetBytes(text));
-        // Char-aligned: ASCII yields exactly one byte per char, so each sb
-        // char maps to exactly one count entry (the documented invariant).
-        for (var i = 0; i < text.Length; i++)
-        {
-            opByteCounts.Add(1);
-        }
-    }
-
-    private static void AppendRecorded(StringBuilder sb, List<byte> rawBytes, List<int> opByteCounts, char c)
-    {
-        sb.Append(c);
-        // Data bytes are Latin-1 by definition here: the default (null
-        // encoding) path returns sb.ToString() verbatim, so the recorded byte
-        // only matters for explicit TextEncoding decoding.
-        rawBytes.Add((byte)c);
-        opByteCounts.Add(1);
-    }
-
-    /// <summary>
-    /// Appends a delivered data byte and runs the SLC snoop over it
-    /// (telnetlib3's data-byte branch: snoop, then forward in-band).
-    /// Framed bytes that merely ride along as data — the IAC IAC escape,
-    /// a stray SE, an illegal IAC verb — use the plain recorded append
-    /// directly: the reference never snoops those paths either.
-    /// </summary>
-    private void AppendData(StringBuilder sb, List<byte> rawBytes, List<int> opByteCounts, char c)
-    {
-        AppendRecorded(sb, rawBytes, opByteCounts, c);
-        SnoopDataByte((byte)c);
-    }
-
-    /// <summary>
-    /// Appends delivered data text (CR NUL collapse products) and snoops
-    /// each byte, like the single-byte append below.
-    /// </summary>
-    private void AppendData(StringBuilder sb, List<byte> rawBytes, List<int> opByteCounts, string text)
-    {
-        AppendRecorded(sb, rawBytes, opByteCounts, text);
-        foreach (var ch in text)
-        {
-            SnoopDataByte((byte)ch);
-        }
+        rawBytes.Add(value);
+        SnoopDataByte(value);
     }
 
     /// <summary>
@@ -239,11 +194,9 @@ public partial class ByteStreamHandler
     /// raw bytes backing it are the application's byte record, and only
     /// data bytes may append to them.
     /// </summary>
-    /// <param name="sb">The incoming message.</param>
-    /// <param name="rawBytes">The raw data bytes backing <paramref name="sb"/> (used when <see cref="TextEncoding"/> is set).</param>
-    /// <param name="opByteCounts">Parallel to <paramref name="sb"/>: bytes of <paramref name="rawBytes"/> per appended char.</param>
+    /// <param name="rawBytes">The application data collected during this read.</param>
     /// <param name="inputVerb">The command we received.</param>
-    private async Task InterpretNextAsCommand(StringBuilder sb, List<byte> rawBytes, List<int> opByteCounts, int inputVerb)
+    private async Task InterpretNextAsCommand(List<byte> rawBytes, int inputVerb)
     {
         WriteLog(Enum.GetName(typeof(Commands), inputVerb) ?? inputVerb.ToString());
         switch (inputVerb)
@@ -318,7 +271,7 @@ public partial class ByteStreamHandler
                 // escape path, which likewise bypasses the 8-bit gate)
                 // and matches telnetlib3's parser.
                 WriteLog("Stray SE outside subnegotiation; delivering 0xF0 as data.");
-                AppendRecorded(sb, rawBytes, opByteCounts, (char)Commands.SubnegotiationEnd);
+                rawBytes.Add((byte)Commands.SubnegotiationEnd);
                 return;
             case (int)Commands.NoOperation:
             case (int)Commands.DataMark:
@@ -352,7 +305,7 @@ public partial class ByteStreamHandler
                 await ReplyToCommand(inputVerb).ConfigureAwait(false);
                 return;
             case (int)Commands.Subnegotiation:
-                await PerformNegotiation(sb, rawBytes, opByteCounts).ConfigureAwait(false);
+                await PerformNegotiation(rawBytes).ConfigureAwait(false);
                 return;
             default:
                 // IAC followed by a byte with no defined TELNET command
@@ -366,7 +319,7 @@ public partial class ByteStreamHandler
                 // bypasses the 8-bit gate because the peer framed the byte
                 // explicitly.
                 WriteLog($"Illegal 2-byte IAC {inputVerb}; delivering as data.");
-                AppendRecorded(sb, rawBytes, opByteCounts, (char)inputVerb);
+                rawBytes.Add((byte)inputVerb);
                 return;
         }
     }
@@ -376,7 +329,7 @@ public partial class ByteStreamHandler
     /// The terminal type, speed, and window size are taken from the settable
     /// properties on this handler (fed per read from the client's settings).
     /// </summary>
-    private async Task PerformNegotiation(StringBuilder sb, List<byte> rawBytes, List<int> opByteCounts)
+    private async Task PerformNegotiation(List<byte> rawBytes)
     {
         int inputOption;
         List<byte> payload;
@@ -461,7 +414,7 @@ public partial class ByteStreamHandler
             iacPending = false;
         }
 
-        await ScanAndDispatchSbAsync(inputOption, payload, overCap, iacPending, sb, rawBytes, opByteCounts).ConfigureAwait(false);
+        await ScanAndDispatchSbAsync(inputOption, payload, overCap, iacPending, rawBytes).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -472,7 +425,7 @@ public partial class ByteStreamHandler
     /// the data stream.
     /// </summary>
     private async Task DispatchInterruptedSbAsync(int following,
-        StringBuilder sb, List<byte> rawBytes, List<int> opByteCounts)
+        List<byte> rawBytes)
     {
         if (following is (int)Commands.Do or (int)Commands.Dont or (int)Commands.Will or (int)Commands.Wont)
         {
@@ -482,7 +435,7 @@ public partial class ByteStreamHandler
 
         if (following == (int)Commands.Subnegotiation)
         {
-            await PerformNegotiation(sb, rawBytes, opByteCounts).ConfigureAwait(false);
+            await PerformNegotiation(rawBytes).ConfigureAwait(false);
             return;
         }
 
@@ -495,7 +448,7 @@ public partial class ByteStreamHandler
     }
 
     private async Task ScanAndDispatchSbAsync(int inputOption, List<byte> payload, bool overCap, bool iacPending,
-        StringBuilder sb, List<byte> rawBytes, List<int> opByteCounts)
+        List<byte> rawBytes)
     {
         // Scan to IAC SE. The payload is capped: over-long input keeps being
         // consumed (so the stream resynchronises) but is then ignored.
@@ -542,7 +495,7 @@ public partial class ByteStreamHandler
                 // Any reply-vs-silence difference for the inner frame comes
                 // from the payload dispatch rules (SEND vs stray payload),
                 // not from this recovery path.
-                await PerformNegotiation(sb, rawBytes, opByteCounts).ConfigureAwait(false);
+                await PerformNegotiation(rawBytes).ConfigureAwait(false);
                 return;
             }
             else
@@ -550,7 +503,7 @@ public partial class ByteStreamHandler
                 // The outer frame is interrupted by an inner command: drop
                 // the buffered payload (reference: warns, clears its SB
                 // buffer) and dispatch the inner command normally.
-                await DispatchInterruptedSbAsync(followingSplit, sb, rawBytes, opByteCounts).ConfigureAwait(false);
+                await DispatchInterruptedSbAsync(followingSplit, rawBytes).ConfigureAwait(false);
                 return;
             }
         }
@@ -594,13 +547,13 @@ public partial class ByteStreamHandler
                         // fresh (see the detailed note there). Returning
                         // early here would leak the inner frame's tail
                         // into the data stream — never do that.
-                        await PerformNegotiation(sb, rawBytes, opByteCounts).ConfigureAwait(false);
+                        await PerformNegotiation(rawBytes).ConfigureAwait(false);
                         return;
                     }
 
                     // The outer frame is interrupted by an inner command:
                     // drop the buffered payload and dispatch it normally.
-                    await DispatchInterruptedSbAsync(following, sb, rawBytes, opByteCounts).ConfigureAwait(false);
+                    await DispatchInterruptedSbAsync(following, rawBytes).ConfigureAwait(false);
                     return;
                 }
 
@@ -758,10 +711,8 @@ public partial class ByteStreamHandler
     /// IAC-plus-verb consumes its continuation bytes and dispatches exactly
     /// as if the three bytes arrived together.
     /// </summary>
-    /// <param name="sb">The incoming message.</param>
-    /// <param name="rawBytes">The raw data bytes backing <paramref name="sb"/>.</param>
-    /// <param name="opByteCounts">Parallel to <paramref name="sb"/>: bytes of <paramref name="rawBytes"/> per appended char.</param>
-    private async Task<bool> ResumePendingCommandAsync(StringBuilder sb, List<byte> rawBytes, List<int> opByteCounts)
+    /// <param name="rawBytes">The application data collected during this read.</param>
+    private async Task<bool> ResumePendingCommandAsync(List<byte> rawBytes)
     {
         if (pendingIac)
         {
@@ -775,7 +726,7 @@ public partial class ByteStreamHandler
 
             if (verb == IacByte)
             {
-                AppendRecorded(sb, rawBytes, opByteCounts, (char)IacByte);
+                rawBytes.Add((byte)IacByte);
                 return true;
             }
 
@@ -813,11 +764,11 @@ public partial class ByteStreamHandler
                     return true;
                 }
 
-                await ScanAndDispatchSbAsync(sbOption, [], false, false, sb, rawBytes, opByteCounts).ConfigureAwait(false);
+                await ScanAndDispatchSbAsync(sbOption, [], false, false, rawBytes).ConfigureAwait(false);
                 return true;
             }
 
-            await InterpretNextAsCommand(sb, rawBytes, opByteCounts, verb).ConfigureAwait(false);
+            await InterpretNextAsCommand(rawBytes, verb).ConfigureAwait(false);
             return true;
         }
 
@@ -853,7 +804,7 @@ public partial class ByteStreamHandler
 
             if (stashedVerb == (int)Commands.Subnegotiation)
             {
-                await ScanAndDispatchSbAsync(stashedOption, [], false, false, sb, rawBytes, opByteCounts).ConfigureAwait(false);
+                await ScanAndDispatchSbAsync(stashedOption, [], false, false, rawBytes).ConfigureAwait(false);
                 return true;
             }
 

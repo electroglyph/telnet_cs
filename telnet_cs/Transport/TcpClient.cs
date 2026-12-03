@@ -1,6 +1,7 @@
 ﻿namespace telnet_cs.Transport;
 
 using System;
+using System.Net.Sockets;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -323,6 +324,39 @@ public class TcpClient : ISocket
         {
             return null;
         }
+    }
+
+    internal int AppendAvailableText(List<byte> destination)
+    {
+        // Leave the first framing byte and everything after it on the socket.
+        // Negotiation can change the interpretation of that tail (e.g. MCCP).
+        if (client.Client is not { } socket || socket.Available < 32)
+        {
+            return 0;
+        }
+
+        Span<byte> buffer = stackalloc byte[4096];
+        int peeked = socket.Receive(buffer, SocketFlags.Peek, out var error);
+        if (error != SocketError.Success)
+        {
+            return 0;
+        }
+
+        int delimiter = buffer[..peeked].IndexOfAny((byte)13, (byte)255);
+        int count = delimiter < 0 ? peeked : delimiter;
+        if (count == 0)
+        {
+            return 0;
+        }
+
+        int read = socket.Receive(buffer[..count], SocketFlags.None, out error);
+        if (error != SocketError.Success)
+        {
+            return 0;
+        }
+
+        destination.AddRange(buffer[..read]);
+        return read;
     }
 
     /// <inheritdoc/>

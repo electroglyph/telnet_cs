@@ -121,6 +121,23 @@ namespace telnet_cs.Tests
         }
 
         [Fact]
+        public async Task ReadAsync_BulkTextAroundCommandsAndCarriageReturns_PreservesDataAndWireCount()
+        {
+            using var listener = new TcpListener(IPAddress.Loopback, 0);
+            listener.Start();
+            using TcpByteStream stream = new("127.0.0.1", ((IPEndPoint)listener.LocalEndpoint).Port);
+            using var peer = await listener.AcceptTcpClientAsync();
+            using ByteStreamHandler handler = new(stream);
+            string prefix = new('a', 4095);
+            string suffix = new('b', 4100);
+            byte[] wire = [.. Encoding.ASCII.GetBytes(prefix), 255, 241, 255, 255, 13, 0, .. Encoding.ASCII.GetBytes(suffix)];
+            await peer.GetStream().WriteAsync(wire);
+            peer.Client.Shutdown(SocketShutdown.Send);
+            (await handler.ReadAsync(TimeSpan.FromSeconds(2))).Should().Be(prefix + "\u00ff\r\0" + suffix);
+            handler.InboundWireBytes.Should().Be(wire.Length);
+        }
+
+        [Fact]
         public async Task SendSynchAsync_DeliversDmOutOfBand()
         {
             using var listener = new TcpListener(IPAddress.Loopback, 0);

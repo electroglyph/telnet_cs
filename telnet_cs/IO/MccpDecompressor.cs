@@ -179,6 +179,14 @@ internal sealed class MccpDecompressor : IDisposable
         Pump();
     }
 
+    internal void AppendTextRun(List<byte> destination)
+    {
+        for (int count = 0; count < 4096 && ready.TryPeek(out byte value) && value is not (13 or 255); count++)
+        {
+            destination.Add(ready.Dequeue());
+        }
+    }
+
     /// <summary>
     /// Takes one queued decompressed byte.
     /// </summary>

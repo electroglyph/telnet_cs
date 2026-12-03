@@ -185,6 +185,9 @@ public class TcpByteStream : IByteStream
         }
     }
 
+    internal int AppendBufferedText(List<byte> destination) =>
+        socket is TcpClient tcp ? tcp.AppendAvailableText(destination) : 0;
+
     /// <summary>
     /// Writes a byte to the current position in the stream and advances the position within the stream by one byte.
     /// </summary>

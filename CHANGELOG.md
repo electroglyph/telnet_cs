@@ -8,6 +8,8 @@
 
 ### Changed
 
+- Batch ordinary TCP and inflated text runs and decode directly from one byte buffer.
+
 - Use SharpZipLib stream boundaries for zlib and raw MCCP input, removing the separate DEFLATE parser.
 
 - Retargeted to .NET 11 only (C# 15): `TargetFramework net11.0`, CI on

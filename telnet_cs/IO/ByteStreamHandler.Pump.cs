@@ -1,6 +1,5 @@
 namespace telnet_cs.IO;
 
-using System.Text;
 using telnet_cs.Protocol;
 using telnet_cs.Transport;
 /// <summary>
@@ -27,7 +26,7 @@ public partial class ByteStreamHandler
     /// Split out of <c>RetrieveAndParseResponse</c> to keep that method
     /// under the complexity gate. Returns null when not discarding.
     /// </summary>
-    private async Task<bool?> RetrieveSynchDiscardAsync(StringBuilder sb, List<byte> rawBytes, List<int> opByteCounts)
+    private async Task<bool?> RetrieveSynchDiscardAsync(List<byte> rawBytes)
     {
         if (PollSynchTrigger())
         {
@@ -35,7 +34,7 @@ public partial class ByteStreamHandler
         }
 
         return InSynchDiscard
-          ? await RetrieveAndParseSynchDiscard(sb, rawBytes, opByteCounts).ConfigureAwait(false)
+          ? await RetrieveAndParseSynchDiscard(rawBytes).ConfigureAwait(false)
           : null;
     }
 
@@ -61,7 +60,7 @@ public partial class ByteStreamHandler
     /// so end-of-urgent never cuts the scan short and a later urgent byte
     /// re-triggers a fresh scan.
     /// </summary>
-    private async Task<bool> RetrieveAndParseSynchDiscard(StringBuilder sb, List<byte> rawBytes, List<int> opByteCounts)
+    private async Task<bool> RetrieveAndParseSynchDiscard(List<byte> rawBytes)
     {
         var input = ReadNextByte();
         if (input != IacByte)
@@ -87,7 +86,7 @@ public partial class ByteStreamHandler
             return false;
         }
 
-        await InterpretNextAsCommand(sb, rawBytes, opByteCounts, verb).ConfigureAwait(false);
+        await InterpretNextAsCommand(rawBytes, verb).ConfigureAwait(false);
         return false;
     }
 
