@@ -4,6 +4,8 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
+using ICSharpCode.SharpZipLib;
+using ICSharpCode.SharpZipLib.Zip.Compression;
 
 /// <summary>
 /// Incremental zlib/gzip/raw-deflate decompressor for one inbound MCCP
@@ -17,22 +19,10 @@ using System.IO.Compression;
 /// inflate is retried as raw before being called corrupt (the reference
 /// tries zlib first, then raw), since a raw stream may start with a
 /// CMF-like byte.
-/// Stream end is confirmed, never guessed: when the inflater stalls with
-/// all input consumed, the footer bytes are prechecked against running
-/// checksums (Adler32 for zlib, CRC32/ISIZE for gzip) and only then is the
-/// whole slice re-inflated from byte zero to prove the end is exact.
-/// Raw deflate (stored and Huffman-coded alike) is end-detected by a
-/// resumable block walker: it replays block boundaries from bit zero and
-/// commits progress symbol by symbol, so each fed byte costs only the
-/// newly arrived input (amortized O(1) per feed, no per-byte reparse).
-/// A stall with a footer mismatch — or a truncated block that needs more
-/// bits — simply waits for more input, so split deliveries never read as
-/// stream end. A live inflate failure marks
-/// <see cref="Failed"/> (the caller refuses and resumes plaintext — WONT for
-/// MCCP3, DONT for MCCP2 — matching the reference corrupt path); fed bytes
-/// are never handed to the reader.
+/// Zlib and raw DEFLATE use the inflater's end-of-stream indication and
+/// remaining input count. Gzip uses its CRC32 and uncompressed size footer.
 /// </summary>
-internal sealed partial class MccpDecompressor : IDisposable
+internal sealed class MccpDecompressor : IDisposable
 {
     private readonly MemoryStream input = new();
     private readonly Queue<byte> ready = new();
@@ -43,13 +33,13 @@ internal sealed partial class MccpDecompressor : IDisposable
     private bool sniffed;
     private bool isZlib;
     private bool isGzip;
-    private bool rawRetried;
     private long consumed;
     private long totalOut;
     private uint runningCheck = 1;
     private bool disposed;
     private bool trailingCapLogged;
-    private readonly RawEndLocator rawEnd = new();
+    private Inflater? deflate;
+    private int supplied;
 
     /// <summary>
     /// Gets or sets the outstanding decompressed byte cap (0 = unlimited).
@@ -307,17 +297,26 @@ internal sealed partial class MccpDecompressor : IDisposable
 
         if (sniffed)
         {
-            inflater = isZlib
-              ? new ZLibStream(input, CompressionMode.Decompress, leaveOpen: true)
-              : isGzip
-              ? new GZipStream(input, CompressionMode.Decompress, leaveOpen: true)
-              : new DeflateStream(input, CompressionMode.Decompress, leaveOpen: true);
-            runningCheck = isGzip ? 0xFFFF_FFFFu : 1u;
+            if (isGzip)
+            {
+                inflater = new GZipStream(input, CompressionMode.Decompress, leaveOpen: true);
+                runningCheck = 0xFFFF_FFFFu;
+            }
+            else
+            {
+                deflate = new Inflater(noHeader: !isZlib);
+            }
         }
     }
 
     private void Pump()
     {
+        if (deflate is not null && IsActive)
+        {
+            PumpDeflate();
+            return;
+        }
+
         if (inflater is null || StreamEnded || Failed)
         {
             return;
@@ -338,9 +337,7 @@ internal sealed partial class MccpDecompressor : IDisposable
                 if (read > 0)
                 {
                     totalOut += read;
-                    runningCheck = isGzip
-                      ? CrcUpdate(runningCheck, scratch.AsSpan(0, read))
-                      : AdlerUpdate(runningCheck, scratch.AsSpan(0, read));
+                    runningCheck = CrcUpdate(runningCheck, scratch.AsSpan(0, read));
                     if (CheckOutputCap())
                     {
                         return;
@@ -364,30 +361,68 @@ internal sealed partial class MccpDecompressor : IDisposable
         }
         catch (InvalidDataException)
         {
-            if (isZlib && !rawRetried && !StrictZlib)
-            {
-                // The reference inflates zlib-first and retries raw deflate
-                // on failure: a raw stream that happens to start with a
-                // CMF-like byte mis-sniffs as zlib, so rewind and retry raw before calling
-                // the stream corrupt. Partial zlib output is discarded — the
-                // raw pass re-inflates the whole slice from byte zero.
-                rawRetried = true;
-                isZlib = false;
-                inflater?.Dispose();
-                inflater = new DeflateStream(input, CompressionMode.Decompress, leaveOpen: true);
-                consumed = 0;
-                totalOut = 0;
-                runningCheck = 1u;
-                rawEnd.Reset();
-                ready.Clear();
-                Pump();
-                return;
-            }
-
             // Corrupt compressed data: drop everything queued (the reference
             // feeds the reader nothing) and let the caller DONT + resume raw.
             Failed = true;
             ready.Clear();
+        }
+    }
+
+    private void PumpDeflate()
+    {
+        if (deflate is not { } decoder)
+        {
+            return;
+        }
+
+        try
+        {
+            int length = (int)input.Length;
+            decoder.SetInput(input.GetBuffer(), supplied, length - supplied);
+            supplied = length;
+            int read;
+            do
+            {
+                read = decoder.Inflate(scratch);
+                consumed = length - decoder.RemainingInput;
+                for (int i = 0; i < read; i++)
+                {
+                    ready.Enqueue(scratch[i]);
+                }
+
+                totalOut += read;
+                if (CheckOutputCap())
+                {
+                    return;
+                }
+            }
+            while (read > 0);
+
+            if (decoder.IsFinished)
+            {
+                StreamEnded = true;
+                DrainTrailing();
+            }
+            else if (decoder.IsNeedingDictionary)
+            {
+                throw new SharpZipBaseException("MCCP has no preset dictionary.");
+            }
+        }
+        catch (SharpZipBaseException)
+        {
+            ready.Clear();
+            if (isZlib && !StrictZlib)
+            {
+                isZlib = false;
+                supplied = 0;
+                consumed = 0;
+                totalOut = 0;
+                deflate = new Inflater(noHeader: true);
+                PumpDeflate();
+                return;
+            }
+
+            Failed = true;
         }
     }
 
@@ -453,118 +488,21 @@ internal sealed partial class MccpDecompressor : IDisposable
 
     private bool TryConfirmEnd()
     {
-        if (isZlib)
+        // 10-byte header + minimal body + 8-byte footer.
+        if (consumed < 20)
         {
-            // Smallest valid zlib stream (empty payload) is 8 bytes.
-            if (consumed < 8)
-            {
-                return false;
-            }
-
-            var buffer = input.GetBuffer();
-            var footer = (uint)(buffer[consumed - 4] << 24 | buffer[consumed - 3] << 16 | buffer[consumed - 2] << 8 | buffer[consumed - 1]);
-            if (footer != runningCheck)
-            {
-                return false;
-            }
-
-            return ReInflateMatches(ms => new ZLibStream(ms, CompressionMode.Decompress, leaveOpen: true));
+            return false;
         }
 
-        if (isGzip)
+        var buffer = input.GetBuffer();
+        var crc = System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(buffer.AsSpan((int)consumed - 8, 4));
+        var size = System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(buffer.AsSpan((int)consumed - 4, 4));
+        if (crc != (runningCheck ^ 0xFFFF_FFFFu) || size != (uint)(totalOut & 0xFFFF_FFFF))
         {
-            // 10-byte header + minimal body + 8-byte footer.
-            if (consumed < 20)
-            {
-                return false;
-            }
-
-            var buffer = input.GetBuffer();
-            var crc = System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(buffer.AsSpan((int)consumed - 8, 4));
-            var size = System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(buffer.AsSpan((int)consumed - 4, 4));
-            if (crc != (runningCheck ^ 0xFFFF_FFFFu) || size != (uint)(totalOut & 0xFFFF_FFFF))
-            {
-                return false;
-            }
-
-            return ReInflateMatches(ms => new GZipStream(ms, CompressionMode.Decompress, leaveOpen: true));
+            return false;
         }
 
-        // Raw deflate has no footer: confirm end by parsing stored blocks for a
-        // final-block bit at a block boundary, then fall back to the
-        // resumable Huffman walker (fixed and dynamic codes alike). Stored
-        // streams stay on the cheap exact path; anything else advances the
-        // walker, which reports end anywhere in the buffer (live-inflate
-        // read-ahead included) once the decoded length proves the slice.
-        var rawBuffer = input.GetBuffer();
-        if (TryConfirmRawStoredEnd(rawBuffer, consumed))
-        {
-            return true;
-        }
-
-        if (rawEnd.TryAdvance(rawBuffer, consumed, totalOut, out var rawEndBytes))
-        {
-            consumed = rawEndBytes;
-            return true;
-        }
-
-        return false;
-    }
-
-    private static bool TryConfirmRawStoredEnd(byte[] buffer, long length)
-    {
-        var bitPos = 0L;
-        var totalBits = length * 8;
-        while (true)
-        {
-            if (bitPos + 3 > totalBits)
-            {
-                return false;
-            }
-
-            var bfinal = (buffer[bitPos / 8] >> (int)(bitPos % 8)) & 1;
-            var btype = (buffer[bitPos / 8] >> (int)(bitPos % 8) >> 1) & 3;
-            // Handle split across byte boundary for 3-bit header.
-            if (bitPos % 8 > 5)
-            {
-                var next = buffer[bitPos / 8 + 1];
-                var combined = buffer[bitPos / 8] | (next << 8);
-                var shift = (int)(bitPos % 8);
-                bfinal = (combined >> shift) & 1;
-                btype = (combined >> (shift + 1)) & 3;
-            }
-
-            bitPos += 3;
-            if (btype != 0)
-            {
-                return false;
-            }
-
-            bitPos = ((bitPos + 7) / 8) * 8;
-            if (bitPos + 32 > totalBits)
-            {
-                return false;
-            }
-
-            var pos = bitPos / 8;
-            var len = buffer[pos] | (buffer[pos + 1] << 8);
-            var nlen = buffer[pos + 2] | (buffer[pos + 3] << 8);
-            if ((len ^ nlen) != 0xFFFF)
-            {
-                return false;
-            }
-
-            bitPos += 32 + (long)len * 8;
-            if (bitPos > totalBits)
-            {
-                return false;
-            }
-
-            if (bfinal == 1)
-            {
-                return bitPos == totalBits;
-            }
-        }
+        return ReInflateMatches(ms => new GZipStream(ms, CompressionMode.Decompress, leaveOpen: true));
     }
 
     private bool ReInflateMatches(Func<MemoryStream, Stream> factory)
@@ -577,15 +515,13 @@ internal sealed partial class MccpDecompressor : IDisposable
         {
             using MemoryStream slice = new(input.GetBuffer(), 0, (int)consumed, writable: false);
             using var check = factory(slice);
-            var expected = isGzip ? 0xFFFF_FFFFu : 1u;
+            var expected = 0xFFFF_FFFFu;
             long total = 0;
             int read;
             while ((read = check.Read(scratch, 0, scratch.Length)) > 0)
             {
                 total += read;
-                expected = isGzip
-                  ? CrcUpdate(expected, scratch.AsSpan(0, read))
-                  : AdlerUpdate(expected, scratch.AsSpan(0, read));
+                expected = CrcUpdate(expected, scratch.AsSpan(0, read));
             }
 
             return total == totalOut && expected == runningCheck;
@@ -594,19 +530,6 @@ internal sealed partial class MccpDecompressor : IDisposable
         {
             return false;
         }
-    }
-
-    private static uint AdlerUpdate(uint adler, ReadOnlySpan<byte> data)
-    {
-        var s1 = adler & 0xFFFFu;
-        var s2 = adler >> 16;
-        foreach (var b in data)
-        {
-            s1 = (s1 + b) % 65521;
-            s2 = (s2 + s1) % 65521;
-        }
-
-        return s2 << 16 | s1;
     }
 
     private static uint CrcUpdate(uint crc, ReadOnlySpan<byte> data)

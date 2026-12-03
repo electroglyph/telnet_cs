@@ -8,6 +8,8 @@
 
 ### Changed
 
+- Use SharpZipLib stream boundaries for zlib and raw MCCP input, removing the separate DEFLATE parser.
+
 - Retargeted to .NET 11 only (C# 15): `TargetFramework net11.0`, CI on
   the 11.0 SDK, docs updated.
 - Modernized to C# 15 idioms with no wire, preset, or default changes:

@@ -245,11 +245,28 @@ namespace telnet_cs.Tests
             sut.Mccp2Active.Should().BeFalse();
         }
 
+        [Theory]
+        [InlineData("0300")]
+        [InlineData("f3f00400")]
+        public void Feed_FinalRawHuffmanByte_EndsWithoutTrailingInput(string wire)
+        {
+            using MccpDecompressor decoder = new();
+            byte[] bytes = Convert.FromHexString(wire);
+            foreach (byte value in bytes.AsSpan(..^1))
+            {
+                decoder.Feed(value);
+            }
+
+            decoder.StreamEnded.Should().BeFalse();
+            decoder.Feed(bytes[^1]);
+            decoder.StreamEnded.Should().BeTrue();
+        }
+
         [Fact]
         public async Task RawFixedHuffmanStream_ResumesPlaintext()
         {
             // Hand-built fixed-Huffman final block (BFINAL=1, BTYPE=01)
-            // spelling "HI", followed by plaintext "YO": the block walker
+            // spelling "HI", followed by plaintext "YO": the inflater
             // proves the end at the exact byte, so the same read resumes
             // plaintext and agreement ends.
             var wire = Mccp2Stream([0xF3, 0xF0, 0x04, 0x00]).Concat("YO".Select(c => (int)c)).ToArray();
@@ -263,7 +280,7 @@ namespace telnet_cs.Tests
         {
             // Raw deflate with a dynamic-Huffman final block (BTYPE=10, as
             // emitted by zlib level 9 for repetitive text): no footer
-            // exists, so only the block walker can prove the end and resume
+            // exists, so only the inflater can prove the end and resume
             // the trailing plaintext in the same read.
             const string segment = "Pack my box with five dozen liquor jugs! 0123456789 ABCDEFGHIJKLMNOPQRSTUVWXYZ abcdefghijklmnopqrstuvwxyz. ";
             var expected = string.Concat(Enumerable.Repeat(segment, 40));
