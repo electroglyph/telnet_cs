@@ -56,12 +56,8 @@ public record TelnetClientOptions
     public bool? IsWriteConsole { get; set; }
 
     /// <summary>
-    /// Opts in to the remote-echo role (RFC 857): a server <c>DO ECHO</c>
-    /// is answered with <c>WILL</c>, unless the peer is already echoing
-    /// (the infinite-bounce hazard). Agreement is negotiation state only:
-    /// received data is never replayed, so an app that wants echo writes
-    /// the bytes back itself. False (the default) answers <c>DO ECHO</c>
-    /// with <c>WONT</c>.
+    /// Retained for compatibility. The client refuses inbound <c>DO ECHO</c>
+    /// regardless of this setting.
     /// </summary>
     public bool AllowRemoteEcho { get; set; }
 
@@ -149,11 +145,9 @@ public record TelnetClientOptions
     public IList<string> CharsetOffers { get; set; } = ["UTF-8", "LATIN1", "US-ASCII"];
 
     /// <summary>
-    /// Opts in to MCCP2/MCCP3 compression (options 86/87). True (the
-    /// default) passively accepts compression like the reference (only an
-    /// explicit False refuses); keep it off over TLS (CRIME/BREACH).
-    /// Framing-level only: zlib decoding stays the caller's (see the
-    /// MCCP start hooks).
+    /// Gets or sets whether the client enables inbound MCCP2 and outbound MCCP3
+    /// compression (options 86 and 87). Defaults to <c>true</c>.
+    /// Compression is refused over TLS.
     /// </summary>
     public bool EnableMccp { get; set; } = true;
 

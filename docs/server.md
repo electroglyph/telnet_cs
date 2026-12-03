@@ -130,6 +130,9 @@ await session.WriteAsync(rawBytes);             // byte[] gets IAC doubling
 await session.SendGaAsync();    // sends nothing, returns false while SGA agreed; SendCommand(GoAhead) is suppressed while our WILL Suppress-GA holds (never IAC NOP)
 ```
 
+Set `TelnetServerOptions.AnswerAreYouThere` to reply to inbound `IAC AYT`
+with the printable line `[yes]\r\n`. It defaults to off.
+
 `AuthenticateAsync` prompts with `LoginUserPrompt`/`LoginPasswordPrompt` and
 retries up to `MaxLoginAttempts`. Neither credential line is echoed: the read
 path never replays inbound bytes (agreed ECHO is negotiation state only), so

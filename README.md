@@ -55,10 +55,11 @@ speed), 1091 (terminal type), 1096 (X display), 1184 (linemode), 1372
     skipped for MUD clients), and password echo suppression at login.
   - MUD + MCCP — GMCP/MSDP/MSSP/MSP/MXP/ZMP/ATCP/Aardwolf codecs and
     per-protocol dispatch with stores (`MsspData`, `ZmpData`, …), MTTS
-    bitvector parsing, and MCCP2/MCCP3 zlib compression in both directions
-    once agreed (server offers only when explicitly enabled, client
-    compresses MCCP3 after the peer accepts; refused over TLS, `DONT` on
-    corrupt streams).
+    bitvector parsing, and negotiated MCCP2 (server to client) and MCCP3
+    (client to server). Server offers are opt-in, and TLS connections refuse
+    compression. On corrupt input the receiver ends the agreement with
+    `DONT` for a peer-enabled option or `WONT` for a locally enabled option. Inbound zlib and raw DEFLATE use SharpZipLib
+    for stream-boundary detection.
   - Retro codecs — ATASCII, PETSCII, Atari ST, Big5-BBS (decode tables match
     telnetlib3 cell-for-cell), with strict/replace/ignore encode fallbacks
     and split-sequence-safe incremental coders.

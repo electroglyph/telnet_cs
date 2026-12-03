@@ -225,22 +225,20 @@ switch (mode)
     }
     case "d7":
     {
-        // D7: ESC VALUE decodes to a literal 0x01 (RFC 1408); a trailing
-        // ESC contributes no byte. The reference keeps the ESC and splits.
-        var asm = typeof(NegotiationState).Assembly;
-        var et = asm.GetType("telnet_cs.Protocol.EnvironmentProtocol")!;
-        var parse = et.GetMethod("ParseEntries", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic)!;
-        static string Esc(object? s) => s is null ? "null" : "'" + string.Concat(((string)s).Select(c => c < 32 ? $"\\x{(int)c:X2}" : c.ToString())) + "'";
+        var type = typeof(NegotiationState).Assembly.GetType("telnet_cs.Protocol.EnvironmentProtocol")!;
+        var parse = type.GetMethod("ParseEntries", BindingFlags.Static | BindingFlags.NonPublic)!
+            .CreateDelegate<ParseEnvironmentEntries>();
+        static string Escape(string? value) => value is null
+            ? "null"
+            : "'" + string.Concat(value.Select(c => c < 32 ? $"\\x{(int)c:X2}" : c.ToString())) + "'";
         foreach (var (label, payload) in new[] {
             ("esc-value", new byte[] { 0, 3, (byte)'K', 1, (byte)'a', 2, 1, (byte)'b' }),
             ("trailing-esc", new byte[] { 0, 0, (byte)'A', 2 }),
         })
         {
-            var entries = (System.Collections.IEnumerable)parse.Invoke(null, new object[] { payload, int.MaxValue })!;
-            foreach (var e in entries)
+            foreach (var (isUserVar, name, value) in parse(payload, int.MaxValue))
             {
-                var t = e.GetType();
-                Console.WriteLine($"{label} -> userVar={t.GetField("Item1")!.GetValue(e)} name='{t.GetField("Item2")!.GetValue(e)}' value={Esc(t.GetField("Item3")!.GetValue(e))}");
+                Console.WriteLine($"{label} -> userVar={isUserVar} name='{name}' value={Escape(value)}");
             }
         }
         break;
@@ -320,6 +318,8 @@ switch (mode)
     }
     default: Console.WriteLine("modes: negqueue read readS charsetSim clientSim synch slcdefaults nawsdefault negseq tspeed status snoop d6 d7 d14 d16 d18 d19 d20 msdparray"); break;
 }
+
+file delegate List<(bool IsUserVar, string Name, string? Value)> ParseEnvironmentEntries(ReadOnlySpan<byte> payload, int maxEntries);
 
 sealed class MemStream : telnet_cs.Transport.IByteStream
 {

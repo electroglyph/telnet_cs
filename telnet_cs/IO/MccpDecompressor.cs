@@ -100,7 +100,7 @@ internal sealed class MccpDecompressor : IDisposable
     public bool HasTrailing => trailing.Count > 0;
 
     /// <summary>
-    /// Gets whether the stream ended cleanly at a proven footer.
+    /// Gets whether the end of the compressed stream has been confirmed.
     /// </summary>
     public bool StreamEnded { get; private set; }
 
@@ -150,10 +150,8 @@ internal sealed class MccpDecompressor : IDisposable
             return;
         }
 
-        // The input buffer is deliberately never compacted: the inflater
-        // reads it live and end-confirmation re-examines consumed bytes,
-        // so discarding them would break stream-end detection. Growth is
-        // bounded by the cap below instead.
+        // Retain the input for zlib-to-raw fallback and gzip footer
+        // verification. The compressed byte cap bounds buffer growth.
         if (MaxCompressedBytes > 0 && input.Length >= MaxCompressedBytes)
         {
             try

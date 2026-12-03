@@ -310,7 +310,7 @@ public partial class ByteStreamHandler
     /// <summary>
     /// Feeds the MCCP decompressor from whatever the wire reports
     /// available (never blocking: a stall simply waits for the next
-    /// read; the decompressor's footer probe tells stall from Z_FINISH).
+    /// read; the decompressor reports when the stream ends).
     /// </summary>
     /// <param name="mccp">The session-owned decompressor.</param>
     private void DrainMccp(MccpDecompressor mccp)

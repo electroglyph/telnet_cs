@@ -43,5 +43,4 @@ the printed replay line to reproduce.
 Expected wire behavior comes from the vendored references: protocol
 notes in [`mud-protocols/`](mud-protocols/README.md) and the RFC texts in
 [`telnet-rfcs/`](telnet-rfcs/) (start with RFC 854/855/1143). The
-[`divergences.md`](divergences.md) log records every intentional
-deviation from telnetlib3 with its counterpart.
+[`divergences.md`](divergences.md) lists known differences from telnetlib3 and the reference behavior for each.
