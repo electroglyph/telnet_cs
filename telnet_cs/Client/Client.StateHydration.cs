@@ -105,6 +105,7 @@ public partial class Client
         handler.ZmpIdentSent = zmpIdentSent;
         handler.EnableComPort = Settings.EnableComPort;
         handler.Linemode = SharedLinemodeState;
+        handler.AnswerAreYouThere = Settings.AnswerAreYouThere;
         handler.GoAheadReceived = OnGoAheadReceived;
         // RFC 727: a DO LOGOUT asks us to end the session. No
         // negotiation bytes go out; the hook closes the stream.

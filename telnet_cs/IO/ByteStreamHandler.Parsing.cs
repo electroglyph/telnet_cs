@@ -255,10 +255,13 @@ public partial class ByteStreamHandler
                 WriteLog("Interrupt Process (IP) received.");
                 return;
             case (int)Commands.AreYouThere:
-                // Consumed without reply: answering with printable bytes
-                // would inject peer-visible data that no framing accounts
-                // for, corrupting strict request/response exchanges.
                 WriteLog("Are You There (AYT) received.");
+                if (AnswerAreYouThere)
+                {
+                    byte[] reply = "[yes]\r\n"u8.ToArray();
+                    await WriteWireAsync(reply, 0, reply.Length, internalCancellation.Token).ConfigureAwait(false);
+                }
+
                 return;
             case (int)Commands.AbortOutput:
                 // This design has no output queue (writes go straight to the

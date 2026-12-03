@@ -239,6 +239,11 @@ public partial class ByteStreamHandler : IByteStreamHandler
     internal Func<int, List<byte>, bool>? SubnegotiationResponse { get; set; }
 
     /// <summary>
+    /// Gets or sets whether IAC AYT receives a printable "[yes]" line. Defaults to false.
+    /// </summary>
+    public bool AnswerAreYouThere { get; set; }
+
+    /// <summary>
     /// Gets or sets the hook invoked when an unsuppressed Go-Ahead arrives
     /// (RFC 858 §5: GA is a NOP only while Suppress-GA is in effect on the
     /// peer's transmit path). The owning client or session feeds a raiser

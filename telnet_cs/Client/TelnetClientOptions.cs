@@ -46,6 +46,11 @@ public record TelnetClientOptions
     public string? XDisplayLocation { get; set; }
 
     /// <summary>
+    /// Gets or sets whether IAC AYT receives a printable "[yes]" line. Defaults to false.
+    /// </summary>
+    public bool AnswerAreYouThere { get; set; }
+
+    /// <summary>
     /// Gets or sets whether text read is echoed to the console. Null follows <see cref="Client.IsWriteConsole"/>.
     /// </summary>
     public bool? IsWriteConsole { get; set; }

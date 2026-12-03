@@ -488,6 +488,7 @@ public partial class ServerSession : TelnetSessionBase
         // Only a server may send SB LFLOW (RFC 1372): agreeing to a peer
         // WILL LFLOW volunteers the configured restart mode.
         handler.SendLineflowAsServer = true;
+        handler.AnswerAreYouThere = Settings.AnswerAreYouThere;
         handler.GoAheadReceived = OnGoAheadReceived;
         // RFC 727: a DO LOGOUT asks us to end the session. No
         // negotiation bytes go out; the hook closes the stream.

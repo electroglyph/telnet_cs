@@ -201,6 +201,11 @@ public class TelnetServerOptions
     public Encoding? TextEncoding { get; set; } = Encoding.UTF8;
 
     /// <summary>
+    /// Gets or sets whether IAC AYT receives a printable "[yes]" line. Defaults to false.
+    /// </summary>
+    public bool AnswerAreYouThere { get; set; }
+
+    /// <summary>
     /// Gets or sets whether text read is echoed to the server console.
     /// Defaults to <c>false</c> (a server has no local user); set
     /// <c>true</c> for debugging.

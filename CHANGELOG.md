@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- Client and server sessions can enable a printable AYT reply with `AnswerAreYouThere`.
+
 ### Changed
 
 - Retargeted to .NET 11 only (C# 15): `TargetFramework net11.0`, CI on

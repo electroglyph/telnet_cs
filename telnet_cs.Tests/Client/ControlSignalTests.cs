@@ -85,6 +85,15 @@
         }
 
         [Fact]
+        public async Task ReadAsync_AytAnswerEnabled_WritesPrintableLine()
+        {
+            using ScriptedStream stream = new(65, 255, 246, 66);
+            using ByteStreamHandler handler = new(stream) { AnswerAreYouThere = true };
+            (await handler.ReadAsync(TimeSpan.FromMilliseconds(50))).Should().Be("AB");
+            stream.ByteWrites.Should().ContainSingle().Which.Should().Equal("[yes]\r\n"u8.ToArray());
+        }
+
+        [Fact]
         public async Task Ao_IsConsumedSilently()
         {
             var (output, stream) = await ReadWithStreamAsync(255, 245);
