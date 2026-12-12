@@ -93,7 +93,9 @@ public partial class ByteStreamHandler
             return;
         }
 
-        var encoding = MudEncoding();
+        // GMCP clients send UTF-8 JSON independently of the terminal CHARSET.
+        // Keep the legacy client decoder for servers using the negotiated codec.
+        var encoding = IsServerRole && inputOption == (int)Options.Gmcp ? null : MudEncoding();
         switch (inputOption)
         {
             case (int)Options.Gmcp:

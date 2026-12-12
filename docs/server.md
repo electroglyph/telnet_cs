@@ -216,7 +216,33 @@ session.ClientEffectiveDisplay;       // last-arrived of XDisplay vs ENVIRON DIS
 session.MsspData; session.ZmpData; session.AardwolfData; session.AtcpData; // MUD stores
 ```
 
-Linemode (server is the DO-sender):
+### Server GMCP
+
+Subscribe before offering GMCP so the handler sees the client's first message.
+The event runs synchronously on the read path. Queue lengthy work elsewhere.
+
+```csharp
+session.GmcpReceived += (package, data) => Console.WriteLine($"{package} {data}");
+await session.OfferGmcpAsync(cancellationToken);
+```
+
+The offer sends WILL GMCP and returns without waiting for agreement.
+Once the client replies DO GMCP, send an unframed UTF-8 body. GMCP JSON
+uses UTF-8 independently of the negotiated terminal encoding.
+
+```csharp
+if (session.GmcpEnabled)
+{
+    await session.SendGmcpAsync("Room.Info {}"u8.ToArray(), cancellationToken);
+}
+```
+
+`SendGmcpAsync` adds framing and IAC escaping. It returns false if the
+client withdraws agreement while the message waits to be sent.
+
+### Linemode
+
+The server sends DO LINEMODE.
 
 ```csharp
 await session.SendModeAsync(modeMask);

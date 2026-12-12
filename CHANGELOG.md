@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Server sessions can offer GMCP, receive UTF-8 JSON messages and send framed replies while GMCP is enabled.
+
 ## [0.21.2] - 2026-12-12
 
 ### Fixed

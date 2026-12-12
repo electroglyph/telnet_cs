@@ -541,6 +541,13 @@ public partial class ServerSession : TelnetSessionBase
         {
         }
 
+        handler.GmcpReceived = (package, data) =>
+        {
+            if (GmcpEnabled)
+            {
+                GmcpReceived?.Invoke(package, data);
+            }
+        };
         handler.MsspReceived = vars =>
         {
             lock (collectorLock)

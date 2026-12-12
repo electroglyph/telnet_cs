@@ -2,10 +2,8 @@
 // solicits (DO) and the client answers from its accept policy. The server
 // agrees every MUD option and COMPORT by default (handler defaults flow
 // straight through); the client agrees COMPORT + GMCP + ZMP by default and
-// gates the rest on EnableMudOptions. Payload paths (GMCP hello, ZMP
-// ident/check/support, MSDP/MSSP stores, hostile truncations) stay
-// scripted — no public API emits MUD subnegotiations, so there is no live
-// way to put one on the wire. MTTS detection is a TTYPE-chain property,
+// gates the rest on EnableMudOptions. The server can also offer GMCP
+// with WILL and receive the client's hello. MTTS detection is a TTYPE-chain property,
 // pinned live in TtypeChainIntegrationTests via the effective type.
 namespace telnet_cs.Tests
 {
@@ -109,6 +107,34 @@ namespace telnet_cs.Tests
                     Budget);
 
                 session.Negotiation.WasRefusedByPeer((int)Options.Msdp).Should().BeTrue();
+            }
+        }
+
+        [Fact]
+        public async Task OfferGmcpAsync_DefaultClient_EnablesServerSideGmcp()
+        {
+            var (client, session, guard) = await LiveExchange.CreatePairAsync();
+            using (client)
+            using (session)
+            using (guard)
+            {
+                session.GmcpEnabled.Should().BeFalse();
+                (await session.SendGmcpAsync("Room.Info {}"u8.ToArray())).Should().BeFalse();
+                TaskCompletionSource hello = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                session.GmcpReceived += (package, data) =>
+                {
+                    if (package == "Core.Hello" && data?["client"] is not null)
+                    {
+                        hello.TrySetResult();
+                    }
+                };
+                await session.OfferGmcpAsync();
+                await LiveExchange.PumpUntilAsync(client, session, () => hello.Task.IsCompleted, Budget);
+
+                session.GmcpEnabled.Should().BeTrue();
+
+                client.Negotiation.IsEnabledByPeer((int)Options.Gmcp).Should().BeTrue();
+                (await session.SendGmcpAsync("Room.Info {}"u8.ToArray())).Should().BeTrue();
             }
         }
 
