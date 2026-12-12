@@ -75,9 +75,10 @@ public record TelnetClientOptions
     public Encoding? TextEncoding { get; set; } = Encoding.UTF8;
 
     /// <summary>
-    /// Gets or sets the maximum terminated-read length in chars (see
-    /// <c>TerminatedReadAsync</c>): a buffer past this without the
-    /// terminator throws <c>InvalidOperationException</c> naming the
+    /// Gets or sets the maximum number of UTF-16 units before a terminator.
+    /// A partial literal delimiter may extend past the limit. Regex reads
+    /// require a complete match once the buffer exceeds the limit.
+    /// An overrun throws <c>InvalidOperationException</c> naming the
     /// limit. The overlong line is consumed and the next line reads
     /// clean. Defaults to 65536 (the historical 64 KiB reference
     /// limit); <c>0</c> means unlimited. Negative values are rejected

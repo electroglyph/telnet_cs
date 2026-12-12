@@ -18,6 +18,7 @@ public class TcpClient : ISocket
 {
     private readonly System.Net.Sockets.TcpClient client;
     private INetworkStream? cachedStream;
+    private volatile bool urgentConsumed;
 
     /// <summary>
     /// Initialises a new instance of the <see cref="TcpClient"/> class.
@@ -115,7 +116,7 @@ public class TcpClient : ISocket
             // An out-of-band (SYNCH) byte also marks the socket readable
             // with nothing in Available, so exclude it: urgent data is a
             // live peer talking, not a close (see IsUrgentDataPending).
-            return client.Client.Poll(0, System.Net.Sockets.SelectMode.SelectRead) && client.Available == 0 && !IsUrgentDataPending();
+            return client.Client.Poll(0, System.Net.Sockets.SelectMode.SelectRead) && Available == 0 && !IsUrgentDataPending();
         }
         catch (ObjectDisposedException)
         {
@@ -137,7 +138,23 @@ public class TcpClient : ISocket
     /// <value>
     /// The available bytes to be read.
     /// </value>
-    public int Available => client.Available;
+    public int Available
+    {
+        get
+        {
+            int count = client.Available;
+            if (count != 0 || !urgentConsumed || !client.Client.Poll(0, SelectMode.SelectRead))
+            {
+                return count;
+            }
+
+            // At the TCP urgent mark Linux can report zero queued bytes even
+            // with ordinary data beyond the mark. Distinguish that from FIN.
+            Span<byte> next = stackalloc byte[1];
+            int peeked = client.Client.Receive(next, SocketFlags.Peek, out var error);
+            return error == SocketError.Success ? peeked : 0;
+        }
+    }
 
     /// <summary>
     /// Performs application-defined tasks associated with freeing, releasing, or resetting unmanaged resources.
@@ -229,6 +246,7 @@ public class TcpClient : ISocket
             throw new System.IO.EndOfStreamException("The peer closed the connection: no urgent byte was received.");
         }
 
+        urgentConsumed = true;
         return buffer[0];
     }
 
@@ -301,7 +319,13 @@ public class TcpClient : ISocket
             {
                 byte[] buffer = [0];
                 int got = socket.Receive(buffer, 0, 1, System.Net.Sockets.SocketFlags.OutOfBand);
-                return got == 1 ? buffer[0] : null;
+                if (got == 1)
+                {
+                    urgentConsumed = true;
+                    return buffer[0];
+                }
+
+                return null;
             }
             finally
             {

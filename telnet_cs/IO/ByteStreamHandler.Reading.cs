@@ -74,7 +74,7 @@ public partial class ByteStreamHandler
         // nothing held and returns empty the same way).
         if (!byteStream.Connected && !IsResponsePending)
         {
-            return DecodeText([], flush: true);
+            return DecodeText([], TextEncoding, flush: true);
         }
 
         // A pre-cancelled read throws (reference _wait_for_data parity)
@@ -85,6 +85,23 @@ public partial class ByteStreamHandler
         internalCancellation.Token.ThrowIfCancellationRequested();
 
         List<byte> rawBytes = [];
+        var runEncoding = TextEncoding;
+        StringBuilder? decoded = null;
+
+        void FinishChangedEncoding()
+        {
+            if (SameEncoding(runEncoding, TextEncoding))
+            {
+                return;
+            }
+
+            // CHARSET only applies to data following the negotiation.
+            decoded ??= new();
+            decoded.Append(DecodeText(CollectionsMarshal.AsSpan(rawBytes), runEncoding, flush: true));
+            rawBytes.Clear();
+            runEncoding = TextEncoding;
+        }
+
         byteStream.ReceiveTimeout = ClampReceiveTimeout(timeout);
         var endInitialTimeout = DateTime.UtcNow.Add(timeout);
         var rollingTimeout = ExtendRollingTimeout(timeout);
@@ -93,6 +110,7 @@ public partial class ByteStreamHandler
             do
             {
                 bool got = await RetrieveAndParseResponse(rawBytes).ConfigureAwait(false);
+                FinishChangedEncoding();
                 if (got)
                 {
                     rollingTimeout = ExtendRollingTimeout(timeout);
@@ -108,7 +126,13 @@ public partial class ByteStreamHandler
             // partial response instead of throwing.
         }
 
+        FinishChangedEncoding();
         var read = DecodeResult(CollectionsMarshal.AsSpan(rawBytes), !byteStream.Connected && !IsResponsePending);
+
+        if (decoded is not null)
+        {
+            read = decoded.Append(read).ToString();
+        }
 
         if (LocalEchoEnabled)
         {
@@ -131,26 +155,30 @@ public partial class ByteStreamHandler
             }
 
             switches ??= new();
-            switches.Append(DecodeText(bytes[..start], flush: true));
+            switches.Append(DecodeText(bytes[..start], TextEncoding, flush: true));
             switches.Append(Encoding.ASCII.GetString(bytes[start..end]));
             TextEncoding = encoding;
             SyncTermFontDetected?.Invoke(name);
             bytes = bytes[end..];
         }
 
-        string tail = DecodeText(bytes, flush);
+        string tail = DecodeText(bytes, TextEncoding, flush);
         return switches is null ? tail : switches.Append(tail).ToString();
     }
 
-    private string DecodeText(ReadOnlySpan<byte> bytes, bool flush)
+    // Distinct retro codecs can share a code page and fallback settings.
+    private static bool SameEncoding(Encoding? left, Encoding? right) =>
+        ReferenceEquals(left, right) || (left is not null && left.Equals(right) && left.WebName == right?.WebName);
+
+    private string DecodeText(ReadOnlySpan<byte> bytes, Encoding? encoding, bool flush)
     {
-        if (TextEncoding is not { } encoding)
+        if (encoding is null)
         {
             TextDecoderState = default;
             return Encoding.Latin1.GetString(bytes);
         }
 
-        var decoder = ReferenceEquals(TextDecoderState.Encoding, encoding) ? TextDecoderState.Decoder : null;
+        var decoder = SameEncoding(TextDecoderState.Encoding, encoding) ? TextDecoderState.Decoder : null;
         if (decoder is null && bytes.IsEmpty)
         {
             return string.Empty;

@@ -97,32 +97,14 @@ public sealed class LinemodeBuffer
                     return new LinemodeEdit(string.Empty, null);
                 }
 
-                int last = line.Length - 1;
-                int length = last > 0 && char.IsSurrogatePair(line[last - 1], line[last]) ? 2 : 1;
-                line.Length -= length;
+                RemoveLastCharacter();
                 return new LinemodeEdit("\b \b", null);
 
             case var eraseLine when eraseLine == SlcValue(LinemodeProtocol.SlcEraseLine):
-                string echo = string.Concat(Enumerable.Repeat("\b \b", line.Length));
-                line.Clear();
-                return new LinemodeEdit(echo, null);
+                return EraseTrailingCharacters(wholeLine: true);
 
             case var eraseWord when eraseWord == SlcValue(SlcEraseWord):
-                int popped = 0;
-                // Skip trailing spaces first (POSIX VWERASE behaviour).
-                while (line.Length is not 0 && line[line.Length - 1] == ' ')
-                {
-                    line.Remove(line.Length - 1, 1);
-                    popped++;
-                }
-
-                while (line.Length is not 0 && line[line.Length - 1] != ' ')
-                {
-                    line.Remove(line.Length - 1, 1);
-                    popped++;
-                }
-
-                return new LinemodeEdit(string.Concat(Enumerable.Repeat("\b \b", popped)), null);
+                return EraseTrailingCharacters(wholeLine: false);
 
             case '\r' or '\n':
             case var forwarded when forwardMask.Contains(forwarded):
@@ -152,23 +134,51 @@ public sealed class LinemodeBuffer
     /// </summary>
     public void Clear() => line.Clear();
 
+    private void RemoveLastCharacter()
+    {
+        int last = line.Length - 1;
+        line.Length -= last > 0 && char.IsSurrogatePair(line[last - 1], line[last]) ? 2 : 1;
+    }
+
+    private LinemodeEdit EraseTrailingCharacters(bool wholeLine)
+    {
+        int removed = 0;
+        // Word erase skips trailing spaces, then stops at the preceding space.
+        bool inWord = false;
+        while (line.Length > 0)
+        {
+            if (!wholeLine && inWord && line[^1] == ' ')
+            {
+                break;
+            }
+
+            inWord |= line[^1] != ' ';
+            RemoveLastCharacter();
+            removed++;
+        }
+
+        return new(string.Concat(Enumerable.Repeat("\b \b", removed)), null);
+    }
+
+    private static readonly (int Function, Commands Signal)[] Traps =
+    [
+        (LinemodeProtocol.SlcIp, Commands.InterruptProcess),
+        (LinemodeProtocol.SlcAbort, Commands.Abort),
+        (LinemodeProtocol.SlcSuspend, Commands.Suspend),
+        (LinemodeProtocol.SlcEof, Commands.EndOfFile),
+        (LinemodeProtocol.SlcBreak, Commands.Break),
+        (LinemodeProtocol.SlcAyt, Commands.AreYouThere),
+    ];
+
     private bool TryTrap(int b, out byte[]? command)
     {
-        // The reference trapsig map (no AO): IP, ABORT, SUSP, EOF, BRK, AYT.
-        (int Function, Commands Signal)[] traps =
-        [
-          (LinemodeProtocol.SlcIp, Commands.InterruptProcess),
-          (LinemodeProtocol.SlcAbort, Commands.Abort),
-          (LinemodeProtocol.SlcSuspend, Commands.Suspend),
-          (LinemodeProtocol.SlcEof, Commands.EndOfFile),
-          (LinemodeProtocol.SlcBreak, Commands.Break),
-          (LinemodeProtocol.SlcAyt, Commands.AreYouThere),
-        ];
-        var hit = traps.FirstOrDefault(t => b == SlcValue(t.Function));
-        if (hit != default)
+        foreach (var (function, signal) in Traps)
         {
-            command = [(byte)Commands.InterpretAsCommand, (byte)hit.Signal];
-            return true;
+            if (b == SlcValue(function))
+            {
+                command = [(byte)Commands.InterpretAsCommand, (byte)signal];
+                return true;
+            }
         }
 
         command = null;

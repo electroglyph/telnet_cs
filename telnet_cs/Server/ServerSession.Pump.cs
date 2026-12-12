@@ -2,6 +2,7 @@ namespace telnet_cs.Server;
 
 using System;
 using System.Runtime.ExceptionServices;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -37,7 +38,7 @@ public partial class ServerSession
     private static readonly TimeSpan PumpQuietRecheck = TimeSpan.FromMilliseconds(20);
 
     private readonly Lock pumpLock = new();
-    private string pumpBufferedText = string.Empty;
+    private readonly StringBuilder pumpBufferedText = new();
     private volatile bool pumpShutdown;
 
     // Last explicit ReadAsync entry (ticks UTC): the pump stays dormant
@@ -65,8 +66,8 @@ public partial class ServerSession
             string pending = DrainPendingText();
             if (pumpBufferedText.Length != 0)
             {
-                pending += pumpBufferedText;
-                pumpBufferedText = string.Empty;
+                pending += pumpBufferedText.ToString();
+                pumpBufferedText.Clear();
             }
 
             return pending;
@@ -171,7 +172,7 @@ public partial class ServerSession
                         {
                             lock (pumpLock)
                             {
-                                pumpBufferedText += text;
+                                pumpBufferedText.Append(text);
                             }
 
                             CheckBufferedTextCap();

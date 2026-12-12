@@ -113,15 +113,16 @@ public partial class ByteStreamHandler : IByteStreamHandler
         }
     }
 
-    internal (bool PendingIac, int? PendingVerb, bool SawCr, int? Pushback) FramingState
+    internal (bool PendingIac, int? PendingVerb, bool SawCr, int? Pushback, bool Discard) FramingState
     {
-        get => (pendingIac, pendingVerb, sawCrAwaitingNul, pushbackByte);
+        get => (pendingIac, pendingVerb, sawCrAwaitingNul, pushbackByte, InSynchDiscard);
         set
         {
             pendingIac = value.PendingIac;
             pendingVerb = value.PendingVerb;
             sawCrAwaitingNul = value.SawCr;
             pushbackByte = value.Pushback;
+            InSynchDiscard = value.Discard;
         }
     }
 
@@ -441,7 +442,7 @@ public partial class ByteStreamHandler : IByteStreamHandler
     /// An ACCEPTED name switches <see cref="TextEncoding"/> to the agreed
     /// encoding and latches <see cref="ForceBinaryDecoding"/>.
     /// </summary>
-    internal string? NegotiatedCharset { get; private set; }
+    internal string? NegotiatedCharset { get; set; }
 
     /// <summary>
     /// Gets or sets the hook invoked with the accepted character-set name.

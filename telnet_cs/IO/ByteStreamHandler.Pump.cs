@@ -3,7 +3,7 @@ namespace telnet_cs.IO;
 using telnet_cs.Protocol;
 using telnet_cs.Transport;
 /// <summary>
-/// Byte-level wire pump: single-byte lookahead reads, MCCP feed, drain and teardown, plus RFC 854 Synch discard scanning. Split from <see cref="ByteStreamHandler"/>; wire behavior is unchanged.
+/// Handles single-byte lookahead, MCCP streaming and entry into Synch discard mode.
 /// </summary>
 public partial class ByteStreamHandler
 {
@@ -16,78 +16,6 @@ public partial class ByteStreamHandler
     internal void EnterSynchDiscard()
     {
         InSynchDiscard = true;
-    }
-
-    /// <summary>
-    /// Non-blocking RFC 854 Synch trigger plus scan entry: consumes one
-    /// pending TCP urgent byte when the stream is a real
-    /// <see cref="TcpByteStream"/> with urgent data waiting (and we are not
-    /// already discarding), then runs the discard scan while the mode holds.
-    /// Split out of <c>RetrieveAndParseResponse</c> to keep that method
-    /// under the complexity gate. Returns null when not discarding.
-    /// </summary>
-    private async Task<bool?> RetrieveSynchDiscardAsync(List<byte> rawBytes)
-    {
-        if (PollSynchTrigger())
-        {
-            EnterSynchDiscard();
-        }
-
-        return InSynchDiscard
-          ? await RetrieveAndParseSynchDiscard(rawBytes).ConfigureAwait(false)
-          : null;
-    }
-
-    /// <summary>
-    /// Non-blocking RFC 854 Synch trigger: consumes one pending TCP urgent
-    /// byte when the stream is a real <see cref="TcpByteStream"/> with
-    /// urgent data waiting (and we are not already discarding). Split out
-    /// of <c>RetrieveAndParseResponse</c> to keep that method under the
-    /// complexity gate.
-    /// </summary>
-    /// <returns>True when a Synch scan should start.</returns>
-    private bool PollSynchTrigger()
-    {
-        return !InSynchDiscard && byteStream is TcpByteStream tcp && tcp.TryConsumeUrgentSignal() is not null;
-    }
-
-    /// <summary>
-    /// RFC 854 Synch scan: discard data until <c>IAC DM</c>. Interesting
-    /// signals and all other commands dispatch through the normal
-    /// <see cref="InterpretNextAsCommand"/> path; EC/EL are swallowed (the
-    /// RFC excludes them); escaped IAC is data (dropped). Nothing here
-    /// surfaces, so this always returns false; the mode ends only at DM,
-    /// so end-of-urgent never cuts the scan short and a later urgent byte
-    /// re-triggers a fresh scan.
-    /// </summary>
-    private async Task<bool> RetrieveAndParseSynchDiscard(List<byte> rawBytes)
-    {
-        var input = ReadNextByte();
-        if (input != IacByte)
-        {
-            // Data (or end-of-stream): dropped, never surfaced.
-            return false;
-        }
-
-        var verb = TryReadByte();
-        if (verb == -1)
-        {
-            return false;
-        }
-
-        if (verb == (int)Commands.DataMark)
-        {
-            InSynchDiscard = false;
-            return false;
-        }
-
-        if (verb is (int)Commands.EraseCharacter or (int)Commands.EraseLine)
-        {
-            return false;
-        }
-
-        await InterpretNextAsCommand(rawBytes, verb).ConfigureAwait(false);
-        return false;
     }
 
     private void NoteInboundByte(int raw)

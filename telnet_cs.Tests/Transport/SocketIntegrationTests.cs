@@ -152,6 +152,11 @@ namespace telnet_cs.Tests
             var got = server.Receive(buf, SocketFlags.OutOfBand);
             got.Should().Be(1);
             buf[0].Should().Be(242); // DM, the Synch data-mark octet.
+            using var input = new System.Net.Sockets.NetworkStream(server);
+            using CancellationTokenSource deadline = new(TimeSpan.FromSeconds(5));
+            byte[] marker = new byte[2];
+            await input.ReadExactlyAsync(marker, deadline.Token);
+            marker.Should().Equal(255, 242);
         }
 
         [Fact]
@@ -207,7 +212,7 @@ namespace telnet_cs.Tests
                 urgent[0].Should().Be(242); // DM, the Synch data-mark octet.
                 var inbound = new List<byte>();
                 var chunk = new byte[16];
-                while (inbound.Count < 5)
+                while (inbound.Count < 16)
                 {
                     int n = server.Receive(chunk);
                     if (n == 0)
@@ -219,11 +224,11 @@ namespace telnet_cs.Tests
                 }
 
                 // DO LINEMODE earns WILL plus the automatic SLC import; the
-                // BRK itself follows in-band.
+                // BRK and terminating IAC DM follow in-band.
                 inbound.Should().Equal(
                   255, 251, 34,
                   255, 250, 34, 3, 0, 3, 0, 255, 240,
-                  255, 243);
+                  255, 243, 255, 242);
             }
         }
 

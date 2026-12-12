@@ -65,7 +65,7 @@ public partial class ByteStreamHandler
         try
         {
             return Encoding.GetEncoding(
-              NegotiatedCharset,
+              CharsetProtocol.CanonicalName(NegotiatedCharset) ?? NegotiatedCharset,
               EncoderFallback.ExceptionFallback,
               DecoderFallback.ExceptionFallback);
         }

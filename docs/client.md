@@ -106,7 +106,10 @@ empty string immediately for a zero count, and reports caller cancellation
 as `OperationCanceledException`.
 
 Incoming text is decoded incrementally across reads and finalized at EOF.
-Once CHARSET is accepted, subsequent reads use the agreed encoding.
+CHARSET takes effect at the negotiation boundary. Subsequent text reads
+and BINARY text writes use the agreed encoding. The terminated-read limit
+counts UTF-16 units before the match. A split literal delimiter may extend
+past that limit. Regex reads need a complete match when the limit is exceeded.
 
 Login is scripted explicitly (there is no login helper: prompts vary too
 much to match safely — any `:`-suffixed banner line is not a prompt):
@@ -175,7 +178,8 @@ third TTYPE answer.
   `EncoderFallbackException`.
 - Reads serialize; `MillisecondReadDelay` (default 16 ms) tunes the idle poll.
 - `SendSynchAsync` / `ReceiveUrgentAsync` need a real `TcpByteStream` and
-  throw `NotSupportedException` on fakes.
+  throw `NotSupportedException` on fakes. Synch sends urgent DM followed by
+  in-band `IAC DM` to end discard mode.
 - Negotiation repeats are suppressed; refusals stick until you re-request
   explicitly.
 

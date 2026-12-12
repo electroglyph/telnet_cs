@@ -2,6 +2,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -57,7 +58,7 @@ public partial class Client : TelnetSessionBase, IClient
         // wire, identical for ASCII); BINARY content is pre-encoded.
         if (Negotiation.IsEnabledByUs((int)Options.TransmitBinary))
         {
-            return WriteRawAsync(ByteStringConverter.ConvertStringToByteArray(command, Settings.TextEncoding ?? Encoding.UTF8), cancellationToken);
+            return WriteRawAsync(ByteStringConverter.ConvertStringToByteArray(command, negotiatedEncoding ?? Settings.TextEncoding ?? Encoding.UTF8), cancellationToken);
         }
 
         StrictAscii.GetByteCount(command);
@@ -102,42 +103,14 @@ public partial class Client : TelnetSessionBase, IClient
         {
             // RFC 1184 §5.8: a sent function with FLUSHIN/FLUSHOUT also fires
             // its flush actions. Runs after the semaphore is released — the
-            // FLUSHOUT send takes it itself; FLUSHIN goes straight to the
-            // separate OOB channel and takes no lock.
+            // flush actions acquire the send gate themselves.
             await ProcessSlcFlushAsync(command, linked.Token).ConfigureAwait(false);
         }
     }
 
     /// <inheritdoc/>
-    public async Task SendSynchAsync(CancellationToken cancellationToken = default)
-    {
-        // Out-of-band support lives behind TcpByteStream: fakes and custom
-        // IByteStream implementations cannot send TCP urgent data, so fail
-        // loudly instead of half-implementing. DM in normal mode stays a NOP.
-        if (ByteStream is not TcpByteStream stream)
-        {
-            throw new NotSupportedException("Synch (TCP urgent data) requires a real TCP connection (TcpByteStream); the current byte stream does not support out-of-band sends.");
-        }
-
-        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, InternalCancellation.Token);
-        if (ByteStream.Connected && !linked.Token.IsCancellationRequested)
-        {
-            // Stays on the manual throttle pattern: Synch is TCP urgent
-            // data, not a stream frame, so the shared frame gate (a
-            // WriteAsync(byte[]) choke point) cannot send it.
-            await SendRateLimit.WaitAsync(linked.Token).ConfigureAwait(false);
-            try
-            {
-                // RFC 854 Synch: TCP Urgent notification with DM as the last (here
-                // the only) urgent octet. Verified on .NET 10 (loopback OOB spike).
-                await stream.SendUrgentAsync((byte)Commands.DataMark, linked.Token).ConfigureAwait(false);
-            }
-            finally
-            {
-                SendRateLimit.Release();
-            }
-        }
-    }
+    public Task SendSynchAsync(CancellationToken cancellationToken = default) =>
+        SendSynchLockedAsync(cancellationToken);
 
     /// <inheritdoc/>
     public async Task<byte> ReceiveUrgentAsync(CancellationToken cancellationToken = default)
@@ -169,30 +142,30 @@ public partial class Client : TelnetSessionBase, IClient
     /// <inheritdoc/>
     public async Task<string> ReadExactlyAsync(int count, TimeSpan timeout, CancellationToken cancellationToken = default)
     {
-        // Reference readexactly: accumulate plain reads until exactly
-        // count characters arrive. EOF first throws (the C# analog of
-        // IncompleteReadError carries the partial in its message); a
-        // missed deadline throws TimeoutException. Surplus past count is
-        // stashed in PendingText for the next read.
+        // The deadline includes time queued behind another reader. Keep
+        // surplus or late data available to the next read.
         ArgumentOutOfRangeException.ThrowIfNegative(count);
         if (count == 0)
         {
             return string.Empty;
         }
 
-        var deadline = DateTime.UtcNow.Add(timeout);
+        var started = Stopwatch.GetTimestamp();
+        using var deadline = CreateReadDeadline(timeout, cancellationToken);
         StringBuilder sb = new();
         while (sb.Length < count)
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            var remaining = deadline - DateTime.UtcNow;
-            if (remaining <= TimeSpan.Zero)
+            var remaining = timeout - Stopwatch.GetElapsedTime(started);
+            var chunk = remaining > TimeSpan.Zero && !deadline.IsCancellationRequested
+                ? await ReadAsync(remaining, deadline.Token).ConfigureAwait(false)
+                : string.Empty;
+            if (deadline.IsCancellationRequested || Stopwatch.GetElapsedTime(started) >= timeout)
             {
+                PrependPendingText(sb.Append(chunk).ToString());
+                cancellationToken.ThrowIfCancellationRequested();
                 throw new TimeoutException("ReadExactlyAsync timed out before enough data arrived.");
             }
 
-            var chunk = await ReadAsync(remaining, cancellationToken).ConfigureAwait(false);
-            cancellationToken.ThrowIfCancellationRequested();
             if (chunk.Length == 0)
             {
                 if (!ByteStream.Connected)
@@ -200,6 +173,7 @@ public partial class Client : TelnetSessionBase, IClient
                     throw new EndOfStreamException($"End of stream after {sb.Length} of {count} characters.");
                 }
 
+                PrependPendingText(sb.ToString());
                 throw new TimeoutException("ReadExactlyAsync timed out before enough data arrived.");
             }
 
@@ -268,7 +242,7 @@ public partial class Client : TelnetSessionBase, IClient
     public Task<string> TerminatedReadAsync(string terminator, TimeSpan timeout, int millisecondSpin, CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrEmpty(terminator);
-        return ReadThroughTerminatorAsync(s => FindFirstTerminatorEnd(s, terminator), timeout, millisecondSpin,
+        return ReadThroughTerminatorAsync([terminator], null, timeout, millisecondSpin,
             MaxTerminatedReadChars ?? Settings.MaxTerminatedReadChars, cancellationToken);
     }
 
@@ -282,7 +256,7 @@ public partial class Client : TelnetSessionBase, IClient
     public Task<string> TerminatedReadAsync(Regex regex, TimeSpan timeout, int millisecondSpin, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(regex);
-        return ReadThroughTerminatorAsync(s => FindFirstRegexEnd(s, regex), timeout, millisecondSpin,
+        return ReadThroughTerminatorAsync(null, [regex], timeout, millisecondSpin,
             MaxTerminatedReadChars ?? Settings.MaxTerminatedReadChars, cancellationToken);
     }
 
@@ -292,7 +266,7 @@ public partial class Client : TelnetSessionBase, IClient
         ArgumentNullException.ThrowIfNull(terminators);
         string[] patterns = [.. terminators];
         ValidateTerminators(patterns);
-        return ReadThroughTerminatorAsync(s => FindFirstTerminatorEnd(s, patterns), timeout, millisecondSpin,
+        return ReadThroughTerminatorAsync(patterns, null, timeout, millisecondSpin,
             MaxTerminatedReadChars ?? Settings.MaxTerminatedReadChars, cancellationToken);
     }
 
@@ -306,7 +280,7 @@ public partial class Client : TelnetSessionBase, IClient
             ArgumentNullException.ThrowIfNull(pattern, nameof(regexes));
         }
 
-        return ReadThroughTerminatorAsync(s => FindFirstRegexEnd(s, patterns), timeout, millisecondSpin,
+        return ReadThroughTerminatorAsync(null, patterns, timeout, millisecondSpin,
             MaxTerminatedReadChars ?? Settings.MaxTerminatedReadChars, cancellationToken);
     }
 

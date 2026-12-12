@@ -69,6 +69,7 @@ public partial class Client
         handler.EnableBell = EffectiveEnableBell;
         handler.TextEncoding = negotiatedEncoding ?? Settings.TextEncoding ?? syncTermEncoding;
         handler.TextDecoderState = TextDecoderState;
+        handler.NegotiatedCharset = negotiatedEncoding?.WebName;
         handler.AllowSyncTermEncodingSwitch = negotiatedEncoding is null && Settings.TextEncoding is null;
         handler.ForceBinaryDecoding = forceBinaryDecoding;
         handler.CharsetAccepted = _ => negotiatedEncoding = handler.TextEncoding;
@@ -115,7 +116,7 @@ public partial class Client
         handler.FramingState = framingState;
     }
 
-    private Encoding? negotiatedEncoding;
+    private volatile Encoding? negotiatedEncoding;
     private Encoding? syncTermEncoding;
     private bool forceBinaryDecoding;
     private TerminalTypeCycler? terminalTypeCycler;
@@ -183,5 +184,5 @@ public partial class Client
     /// (telnetlib3 _sb_buffer parity).
     /// </summary>
     private (int Option, byte[] Payload, bool OverCap, bool SePending, bool IacPending, bool HeaderIacPending)? sbResumeState;
-    private (bool PendingIac, int? PendingVerb, bool SawCr, int? Pushback) framingState;
+    private (bool PendingIac, int? PendingVerb, bool SawCr, int? Pushback, bool Discard) framingState;
 }

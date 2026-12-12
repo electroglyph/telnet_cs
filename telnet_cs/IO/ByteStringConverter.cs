@@ -100,7 +100,7 @@ internal static class ByteStringConverter
     internal static byte[] EscapeIacBytes(byte[] data)
     {
         ArgumentNullException.ThrowIfNull(data);
-        int extra = data.Count(static b => b == (byte)Commands.InterpretAsCommand);
+        int extra = data.AsSpan().Count((byte)Commands.InterpretAsCommand);
 
         if (extra == 0)
         {

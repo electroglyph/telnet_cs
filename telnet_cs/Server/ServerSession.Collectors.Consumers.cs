@@ -541,6 +541,7 @@ public partial class ServerSession
         if (agreedEncoding is not null)
         {
             handler.TextEncoding = agreedEncoding;
+            handler.NegotiatedCharset = agreedEncoding.WebName;
         }
     }
 
@@ -563,7 +564,7 @@ public partial class ServerSession
                 {
                     lock (pumpLock)
                     {
-                        pumpBufferedText += text;
+                        pumpBufferedText.Append(text);
                     }
 
                     if (CheckBufferedTextCap())

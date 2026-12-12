@@ -104,7 +104,7 @@ public partial class ServerSession
     // Subnegotiation continuation stashed by the last read, fed into the
     // next per-read handler (telnetlib3 _sb_buffer parity).
     private (int Option, byte[] Payload, bool OverCap, bool SePending, bool IacPending, bool HeaderIacPending)? sbResumeState;
-    private (bool PendingIac, int? PendingVerb, bool SawCr, int? Pushback) framingState;
+    private (bool PendingIac, int? PendingVerb, bool SawCr, int? Pushback, bool Discard) framingState;
     // MUD stores survive across per-read handlers: append collections are
     // injected into each handler, and the replaced MSSP mapping is
     // captured through the MSSP hook.

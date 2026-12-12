@@ -110,7 +110,7 @@ public partial class ServerSession
     public Task<string> TerminatedReadAsync(string terminator, TimeSpan timeout, int millisecondSpin, CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrEmpty(terminator);
-        return ReadThroughTerminatorAsync(s => FindFirstTerminatorEnd(s, terminator), timeout, millisecondSpin,
+        return ReadThroughTerminatorAsync([terminator], null, timeout, millisecondSpin,
             MaxTerminatedReadChars ?? Settings.MaxTerminatedReadChars, cancellationToken);
     }
 
@@ -137,7 +137,7 @@ public partial class ServerSession
     public Task<string> TerminatedReadAsync(Regex regex, TimeSpan timeout, int millisecondSpin, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(regex);
-        return ReadThroughTerminatorAsync(s => FindFirstRegexEnd(s, regex), timeout, millisecondSpin,
+        return ReadThroughTerminatorAsync(null, [regex], timeout, millisecondSpin,
             MaxTerminatedReadChars ?? Settings.MaxTerminatedReadChars, cancellationToken);
     }
 
@@ -154,7 +154,7 @@ public partial class ServerSession
         ArgumentNullException.ThrowIfNull(terminators);
         string[] patterns = [.. terminators];
         ValidateTerminators(patterns);
-        return ReadThroughTerminatorAsync(s => FindFirstTerminatorEnd(s, patterns), timeout, millisecondSpin,
+        return ReadThroughTerminatorAsync(patterns, null, timeout, millisecondSpin,
             MaxTerminatedReadChars ?? Settings.MaxTerminatedReadChars, cancellationToken);
     }
 
@@ -175,7 +175,7 @@ public partial class ServerSession
             ArgumentNullException.ThrowIfNull(pattern, nameof(regexes));
         }
 
-        return ReadThroughTerminatorAsync(s => FindFirstRegexEnd(s, patterns), timeout, millisecondSpin,
+        return ReadThroughTerminatorAsync(null, patterns, timeout, millisecondSpin,
             MaxTerminatedReadChars ?? Settings.MaxTerminatedReadChars, cancellationToken);
     }
 }

@@ -187,48 +187,21 @@ public partial class ServerSession
         {
             // RFC 1184 §5.8: a sent function with FLUSHIN/FLUSHOUT also fires
             // its flush actions. Runs after the semaphore is released — the
-            // FLUSHOUT send takes it itself; FLUSHIN goes straight to the
-            // separate OOB channel and takes no lock.
+            // flush actions acquire the send gate themselves.
             await ProcessSlcFlushAsync(command, cancellationToken).ConfigureAwait(false);
         }
     }
 
     /// <summary>
-    /// Sends a TELNET Synch signal: TCP Urgent notification with DM as the
-    /// urgent octet (RFC 854). Requires the byte stream to be a
+    /// Sends a TELNET Synch signal with urgent DM followed by in-band
+    /// <c>IAC DM</c>. Requires the byte stream to be a
     /// <see cref="TcpByteStream"/> over a real TCP connection; otherwise
     /// throws <see cref="NotSupportedException"/>.
     /// </summary>
     /// <param name="cancellationToken">A token to cancel the send.</param>
     /// <returns>An awaitable Task.</returns>
-    public async Task SendSynchAsync(CancellationToken cancellationToken = default)
-    {
-        // Out-of-band support lives behind TcpByteStream: fakes and custom
-        // IByteStream implementations cannot send TCP urgent data, so fail
-        // loudly instead of half-implementing. DM in normal mode stays a NOP.
-        if (ByteStream is not TcpByteStream stream)
-        {
-            throw new NotSupportedException("Synch (TCP urgent data) requires a real TCP connection (TcpByteStream); the current byte stream does not support out-of-band sends.");
-        }
-
-        if (ByteStream.Connected && !cancellationToken.IsCancellationRequested)
-        {
-            // Stays on the manual throttle pattern: Synch is TCP urgent
-            // data, not a stream frame, so the shared frame gate (a
-            // WriteAsync(byte[]) choke point) cannot send it.
-            await SendRateLimit.WaitAsync(cancellationToken).ConfigureAwait(false);
-            try
-            {
-                // RFC 854 Synch: TCP Urgent notification with DM as the last (here
-                // the only) urgent octet. Verified on .NET 10 (loopback OOB spike).
-                await stream.SendUrgentAsync((byte)Commands.DataMark, cancellationToken).ConfigureAwait(false);
-            }
-            finally
-            {
-                SendRateLimit.Release();
-            }
-        }
-    }
+    public Task SendSynchAsync(CancellationToken cancellationToken = default) =>
+        SendSynchLockedAsync(cancellationToken, Context.NoteWritten);
 
     private Task OfferEnableAsync(Options telnetOption, CancellationToken cancellationToken)
     {

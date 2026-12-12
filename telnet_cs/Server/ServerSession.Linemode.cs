@@ -273,9 +273,9 @@ public partial class ServerSession
         SlcEntry entry = SharedLinemodeState.GetEntry(function);
         if ((entry.Flags & LinemodeProtocol.FlagFlushIn) != 0)
         {
-            if (ByteStream is TcpByteStream stream && ByteStream.Connected)
+            if (ByteStream is TcpByteStream && ByteStream.Connected)
             {
-                await stream.SendUrgentAsync((byte)Commands.DataMark, cancellationToken).ConfigureAwait(false);
+                await SendSynchAsync(cancellationToken).ConfigureAwait(false);
             }
             else
             {

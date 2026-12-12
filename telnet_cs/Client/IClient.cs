@@ -196,8 +196,8 @@ public interface IClient : IBaseClient
     Task SendCommand(Commands command, CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Sends a TELNET Synch signal: TCP Urgent notification with DM as the
-    /// urgent octet (RFC 854). Requires the byte stream to be a
+    /// Sends a TELNET Synch signal with urgent DM followed by in-band
+    /// <c>IAC DM</c>. Requires the byte stream to be a
     /// <see cref="TcpByteStream"/> over a real TCP connection; otherwise
     /// throws <see cref="NotSupportedException"/>.
     /// </summary>

@@ -20,14 +20,11 @@ public partial class ByteStreamHandler
         // reference only clears state and logs on corrupt data).
         await FlushMccpShutdownAsync().ConfigureAwait(false);
 
-        // RFC 854 Synch trigger: a pending urgent byte enters discard mode.
-        // Poll-gated and TCP-only, so fakes and pipes never see it; the urgent
-        // byte itself is consumed by the probe, and in-band IAC DM (below)
-        // ends the mode.
-        var synch = await RetrieveSynchDiscardAsync(rawBytes).ConfigureAwait(false);
-        if (synch.HasValue)
+        // Keep parsing controls during Synch, including fragmented commands.
+        // Only application data is suppressed until the in-band Data Mark.
+        if (!InSynchDiscard && byteStream is TcpByteStream tcpStream && tcpStream.TryConsumeUrgentSignal() is not null)
         {
-            return synch.Value;
+            EnterSynchDiscard();
         }
 
         if (sawCrAwaitingNul && (pushbackByte.HasValue || MccpHasOutput || byteStream.Available > 0))
@@ -97,7 +94,7 @@ public partial class ByteStreamHandler
                     {
                         // Escaped literal data byte 255: one char + one raw byte,
                         // not the decimal string "255".
-                        rawBytes.Add((byte)IacByte);
+                        AppendLiteral(rawBytes, (byte)IacByte);
                     }
                     else
                     {
@@ -113,7 +110,7 @@ public partial class ByteStreamHandler
                     break;
                 default:
                     AppendData(rawBytes, (byte)input);
-                    if (!IsSlcSnoopActive())
+                    if (!InSynchDiscard && !IsSlcSnoopActive())
                     {
                         if (MccpStream is { HasOutput: true } mccp)
                         {
@@ -134,8 +131,21 @@ public partial class ByteStreamHandler
         return false;
     }
 
+    private void AppendLiteral(List<byte> rawBytes, byte value)
+    {
+        if (!InSynchDiscard)
+        {
+            rawBytes.Add(value);
+        }
+    }
+
     private void AppendData(List<byte> rawBytes, byte value)
     {
+        if (InSynchDiscard)
+        {
+            return;
+        }
+
         rawBytes.Add(value);
         SnoopDataByte(value);
     }
@@ -271,13 +281,14 @@ public partial class ByteStreamHandler
                 // escape path, which likewise bypasses the 8-bit gate)
                 // and matches telnetlib3's parser.
                 WriteLog("Stray SE outside subnegotiation; delivering 0xF0 as data.");
-                rawBytes.Add((byte)Commands.SubnegotiationEnd);
+                AppendLiteral(rawBytes, (byte)Commands.SubnegotiationEnd);
+                return;
+            case (int)Commands.DataMark:
+                InSynchDiscard = false;
                 return;
             case (int)Commands.NoOperation:
-            case (int)Commands.DataMark:
             case (int)Options.TimingMark:
-                // Stray NOP, and DM in normal mode (RFC 854: DM is a NOP
-                // outside Synch processing), carry no data: consume silently.
+                // NOP carries no data.
                 // Byte 6 (TM) rides along: it is not a defined RFC 854
                 // command, but telnetlib3 registers a NOP callback for it,
                 // so it must not fall into the data default below.
@@ -319,7 +330,7 @@ public partial class ByteStreamHandler
                 // bypasses the 8-bit gate because the peer framed the byte
                 // explicitly.
                 WriteLog($"Illegal 2-byte IAC {inputVerb}; delivering as data.");
-                rawBytes.Add((byte)inputVerb);
+                AppendLiteral(rawBytes, (byte)inputVerb);
                 return;
         }
     }
@@ -726,7 +737,7 @@ public partial class ByteStreamHandler
 
             if (verb == IacByte)
             {
-                rawBytes.Add((byte)IacByte);
+                AppendLiteral(rawBytes, (byte)IacByte);
                 return true;
             }
 

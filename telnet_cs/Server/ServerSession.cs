@@ -323,11 +323,17 @@ public partial class ServerSession : TelnetSessionBase
     public async Task WriteAsync(string command, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(command);
-        if (Settings.TextEncoding is not null)
+        System.Text.Encoding? encoding;
+        lock (collectorLock)
+        {
+            encoding = charsetEncoding ?? Settings.TextEncoding;
+        }
+
+        if (encoding is not null)
         {
             // Custom encoding: pre-encode here so the exact bytes hit the stream.
             // Already IAC-escaped by the converter, so send raw.
-            await WriteRawAsync(ByteStringConverter.ConvertStringToByteArray(command, Settings.TextEncoding), cancellationToken).ConfigureAwait(false);
+            await WriteRawAsync(ByteStringConverter.ConvertStringToByteArray(command, encoding), cancellationToken).ConfigureAwait(false);
             return;
         }
 
@@ -471,6 +477,7 @@ public partial class ServerSession : TelnetSessionBase
         if (agreedEncoding is not null)
         {
             handler.TextEncoding = agreedEncoding;
+            handler.NegotiatedCharset = agreedEncoding.WebName;
         }
 
         // Server role: a simultaneous inbound CHARSET REQUEST (one
@@ -479,6 +486,15 @@ public partial class ServerSession : TelnetSessionBase
         // handlers are per-read.
         handler.IsServerRole = true;
         handler.CharsetRequestPending = IsCharsetOutstanding;
+        handler.CharsetAccepted = name =>
+        {
+            lock (collectorLock)
+            {
+                clientCharset = name;
+                charsetEncoding = handler.TextEncoding;
+                forceBinaryDecoding = true;
+            }
+        };
         // Server-role subnegotiation answers (TTYPE/TSPEED/ENVIRON IS and
         // INFO, inbound NAWS) land in the S3 collectors; anything unconsumed
         // falls through to the normal responder path.

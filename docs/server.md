@@ -330,13 +330,14 @@ own loop for anything real.
 - `Request*Async` collectors are not re-entrant: don't call them
   concurrently on one session.
 - `SendSynchAsync` / `ReceiveUrgentAsync` need a real `TcpByteStream`.
+  Synch sends urgent DM followed by in-band `IAC DM` to end discard mode.
 - Plain `ReadAsync` never throws for no data (`""`); `TerminatedReadAsync`
   throws `TimeoutException` on a missed deadline, `InvalidOperationException`
   past `MaxTerminatedReadChars`, and `OperationCanceledException` on cancel (plus a
   stashed pump wire error rethrows). `AuthenticateAsync` only fails closed
   (`false`) on a timed-out line.
 - `TextEncoding` defaults to UTF-8; a negotiated CHARSET can
-  override the read encoding per session.
+  override the encoding for text reads and writes per session.
 
 ## References
 

@@ -2,6 +2,20 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Apply CHARSET changes at the correct byte boundary within a read.
+- Keep negotiated encodings across reads, MUD messages and text writes.
+- Preserve Synch discard across fragmented reads and send in-band IAC DM after urgent DM.
+- Stop polling drained connections while waiting for a terminator.
+- Include time queued behind other readers in the `ReadExactlyAsync` deadline.
+- Enforce line limits before delimiters and preserve pipelined text after overlong lines.
+- Echo one erase per supplementary character during LINEMODE word and line editing.
+
+### Changed
+
+- Reduce copying in buffered reads, speed up IAC counting and avoid per-key signal lookup allocations.
+
 ## [0.21.1] - 2026-12-02
 
 ### Changed
