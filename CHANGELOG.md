@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.21.2] - 2026-12-12
+
 ### Fixed
 
 - Apply CHARSET changes at the correct byte boundary within a read.
