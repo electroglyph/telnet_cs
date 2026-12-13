@@ -4,7 +4,7 @@ An async Telnet client and server library for .NET 11 (C# 15).
 
 Fair warning: this is 100% GMO, non-organic clanker generated code.
 
-This started out as a plain telnet client/server lib, then telnetlib3 was
+This started out as a plain telnet client/server lib, then telnetlib3 
 features were ported in by clanker, and many things have been audited and
 tested and fixed since.
 
