@@ -36,6 +36,7 @@ internal static class AcceptHarness
 
     private static TelnetServerOptions BuildOptions(byte[] bytes) => new()
     {
+        ListenAddress = IPAddress.Loopback,
         IdleTimeout = Timeout.InfiniteTimeSpan,
         StatusInterval = null,
         IsWriteConsole = false,

@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- Expand fuzz coverage for Telnet commands, negotiation, extensions and encodings. Add MCCP4 and loopback modes.
+
 ## [0.22.1] - 2026-12-12
 
 ### Fixed

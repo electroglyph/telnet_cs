@@ -49,6 +49,9 @@ internal static class SessionHarness
         {
             IdleTimeout = Timeout.InfiniteTimeSpan,
             StatusInterval = null,
+            RequestLinemode = true,
+            RequestXDisplay = true,
+            RequestSendLocation = true,
             IsWriteConsole = false,
         };
         stream = new FuzzStream();

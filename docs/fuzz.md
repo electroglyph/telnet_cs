@@ -11,12 +11,12 @@ for every harness, or `--list-modes` to see individual names. Use
 `--seed` and `--iters` to reproduce a run (defaults 1 and 5000).
 `--rounds` sends multiple inputs to the same session or client.
 
-The `mccp` mode exercises the MCCP2/3 codecs. To check [MCCP4](mccp4.md)
-negotiation, streaming and shutdown, run the dedicated tests.
+The `mccp` mode exercises MCCP2/3. Use `mccp4` for deflate and Zstandard
+negotiation, streaming and shutdown. The `loopback` mode opens local TCP
+connections with optional TLS. Both modes are included in `all`.
 
-```sh
-dotnet test telnet_cs.sln -c Release --filter "FullyQualifiedName~Mccp4"
-```
+Every fourth parser, client or session input follows the [coverage plan](../fuzzer.md)
+until the wire cases are exhausted. Lower byte limits can truncate these cases.
 
 ## Useful invocations
 

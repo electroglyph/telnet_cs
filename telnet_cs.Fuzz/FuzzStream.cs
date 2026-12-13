@@ -88,10 +88,13 @@ internal sealed class FuzzStream : IByteStream
         }
     }
 
+    internal MemoryStream? Capture { get; init; }
+
     private void NoteWritten(ReadOnlySpan<byte> chunk)
     {
         lock (reads)
         {
+            Capture?.Write(chunk);
             written += chunk.Length;
             foreach (var b in chunk)
             {

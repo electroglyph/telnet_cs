@@ -22,6 +22,8 @@ internal enum FuzzMode
     TlsSniff,
     Caps,
     Storm,
+    Loopback,
+    Mccp4,
     Both,
     All,
 }

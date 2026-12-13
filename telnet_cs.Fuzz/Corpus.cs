@@ -1,5 +1,7 @@
 namespace telnet_cs.Fuzz;
 
+using telnet_cs.Protocol;
+
 /// <summary>
 /// Seed corpus of wire-valid (plus classic malformed) frames. The mutator
 /// concatenates and mutates these so generated inputs reach deep dispatch
@@ -121,12 +123,31 @@ internal static class Corpus
         Frame(39, [0, 0, .. Ascii("SYSTEMTYPE"), 1, .. Ascii("MTTS 137")]),
         Frame(90, []),
         Frame(91, []),
+        Frame(44, [1, 0, 0, 37, 128]),
+        Frame(44, [101, 0, 1, 194, 0]),
+        Frame(93, [.. "zmp.check"u8, 0, .. "zmp.ident"u8, 0]),
+        Frame(90, [.. "!!SOUND(bell.wav)"u8]),
+        Frame(91, [.. "<VERSION>"u8]),
+        Frame(34, [253, 2, .. new byte[16]]),
+        Frame(34, [253, 2, .. new byte[32]]),
+        Frame(34, [254, 2]),
+        Frame(34, [251, 2]),
+        Frame(34, [252, 2]),
+        Frame(34, [3, 0, 3, 0]),
+        Frame(5, [0, 251, 1, 253, 3]),
+        EnvironmentProtocol.FrameSubnegotiation(31, [255, 255, 255, 255]),
+        EnvironmentProtocol.FrameSubnegotiation(102, [255, 255]),
+        Frame(88, [1, .. "zstd;wlog=23,deflate"u8]),
+        Frame(88, [2, .. "deflate"u8]),
+        Frame(88, [252, 2]),
+        Frame(88, [99]),
         // MCCP start markers (empty SB).
         Frame(86, []),
         Frame(87, []),
         // In-band commands and text edges.
         [Iac, 241], [Iac, 249], [Iac, 239], [Iac, 247], [Iac, 248],
         [Iac, 244], [Iac, 243], [Iac, 245], [Iac, 246], [Iac, 236],
+        [Iac, 237], [Iac, 238], [Iac, 242],
         [Iac, Iac], Ascii("hello\r\n"), Ascii("login: "),
         [13, 0], [13, 10], [13], [10], [0], [7, 8, 9, 11, 12],
         // Classic malformed framing.
@@ -135,4 +156,34 @@ internal static class Corpus
         [Iac, 250, 31, 0, 80, Iac, 249],
         [Iac, 240, 240, Iac, 250, 240],
     ];
+
+    // Exercise both roles before mutating frames. Keep unknown option numbers
+    // in the sweep so refusal and extended-option handling stay reachable.
+    internal static readonly byte[][] WireCases = [.. BuildWireCases()];
+
+    private static IEnumerable<byte[]> BuildWireCases()
+    {
+        foreach (var command in Enum.GetValues<Commands>())
+        {
+            if (command is not (Commands.Will or Commands.Wont or Commands.Do or Commands.Dont or Commands.Subnegotiation))
+            {
+                yield return [Iac, (byte)command];
+            }
+        }
+
+        foreach (var frame in Entries)
+        {
+            if (frame is [Iac, Sb, var option, .., Iac, Se])
+            {
+                yield return [.. Cmd(251, option), .. frame];
+                yield return [.. Cmd(253, option), .. frame];
+            }
+        }
+
+        for (int code = 0; code <= byte.MaxValue; code++)
+        {
+            byte option = (byte)code;
+            yield return [.. Cmd(251, option), .. Cmd(253, option), .. Cmd(252, option), .. Cmd(254, option)];
+        }
+    }
 }

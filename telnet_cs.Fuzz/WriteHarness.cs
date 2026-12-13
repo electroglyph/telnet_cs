@@ -3,6 +3,7 @@ namespace telnet_cs.Fuzz;
 using System.Text;
 
 using telnet_cs.Client;
+using telnet_cs.IO;
 using telnet_cs.Protocol;
 using telnet_cs.Server;
 
@@ -48,9 +49,58 @@ internal static class WriteHarness
         };
         await DriveServerAsync(session, text, bytes, lineFeed, option, command, mode, cancellationToken).ConfigureAwait(false);
 
+        using FuzzStream extensions = new();
+        using var guard = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        using ByteStreamHandler handler = new(extensions, guard, 1);
+        await DriveExtensionsAsync(handler, bytes, cancellationToken).ConfigureAwait(false);
+        var (third, thirdHash) = extensions.OutboundSignature();
         var (first, firstHash) = clientStream.OutboundSignature();
         var (second, secondHash) = serverStream.OutboundSignature();
-        return (first + second, unchecked((firstHash * 31) + secondHash));
+        return (first + second + third, FuzzSignature.ForLongs(firstHash, secondHash, thirdHash));
+    }
+
+    private static async Task DriveExtensionsAsync(ByteStreamHandler handler, byte[] bytes, CancellationToken token)
+    {
+        byte[] body = bytes[..Math.Min(bytes.Length, 512)];
+        Options[] extensions = [Options.Msdp, Options.Mssp, Options.Msp, Options.Mxp, Options.Zmp,
+            Options.Aardwolf, Options.Atcp, Options.Gmcp, Options.COMPortControl];
+        foreach (var option in extensions)
+        {
+            token.ThrowIfCancellationRequested();
+            if (await handler.SendExtensionPayloadAsync(option, body).ConfigureAwait(false))
+            {
+                throw new InvalidDataException($"Sent {option} before agreement.");
+            }
+
+            if ((bytes.FirstOrDefault() & 1) == 0)
+            {
+                handler.Negotiation.ReceivedWill((int)option, true);
+            }
+            else
+            {
+                handler.Negotiation.ReceivedDo((int)option, true);
+            }
+
+            if (!await handler.SendExtensionPayloadAsync(option, body).ConfigureAwait(false))
+            {
+                throw new InvalidDataException($"Failed to send negotiated {option}.");
+            }
+        }
+
+        string value = Convert.ToHexString(body);
+        await handler.SendGmcpAsync("Core.Hello", value).ConfigureAwait(false);
+        await handler.SendMsdpAsync(new Dictionary<string, object?> { ["NAME"] = value }).ConfigureAwait(false);
+        await handler.SendMsspAsync(new Dictionary<string, object> { ["NAME"] = value }).ConfigureAwait(false);
+        await handler.SendZmpAsync("zmp.ident", value).ConfigureAwait(false);
+        await handler.SendLocationPayloadAsync($"room-{value}").ConfigureAwait(false);
+        handler.Negotiation.ReceivedWill((int)Options.RemoteFlowControl, true);
+        await handler.SendLineflowModeAsync((body.Length & 1) != 0).ConfigureAwait(false);
+        handler.Negotiation.ReceivedWill((int)Options.CharacterSet, true);
+        await handler.RequestCharsetAsync().ConfigureAwait(false);
+        if (await handler.RequestCharsetAsync().ConfigureAwait(false))
+        {
+            throw new InvalidDataException("Sent a second CHARSET request while one was pending.");
+        }
     }
 
     private static async Task DriveClientAsync(
@@ -133,6 +183,17 @@ internal static class WriteHarness
         session.Negotiation.ReceivedWill((int)Options.SuppressGoAhead, true);
         session.Negotiation.ReceivedDo((int)Options.TerminalType, true);
 
+        await session.OfferGmcpAsync(cancellationToken).ConfigureAwait(false);
+        session.Negotiation.ReceivedDo((int)Options.Gmcp, true);
+        await session.SendGmcpAsync(MudProtocol.GmcpEncodeData("Core.Hello", text), cancellationToken).ConfigureAwait(false);
+        session.Negotiation.ReceivedDont((int)Options.Gmcp);
+        if (await session.SendGmcpAsync(bytes, cancellationToken).ConfigureAwait(false))
+        {
+            throw new InvalidDataException("Sent GMCP after DONT.");
+        }
+
+        session.Negotiation.ReceivedWill((int)Options.RemoteFlowControl, true);
+        await session.SendLineflowModeAsync((mode & 1) != 0, cancellationToken).ConfigureAwait(false);
         await session.RequestEnableAsync(option, cancellationToken).ConfigureAwait(false);
         await session.RequestDisableAsync(option, cancellationToken).ConfigureAwait(false);
         await session.SendOpeningPresetAsync(cancellationToken).ConfigureAwait(false);

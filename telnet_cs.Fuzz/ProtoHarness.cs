@@ -52,13 +52,33 @@ internal static class ProtoHarness
         _ = state.IsEnabledByPeer(o2);
         _ = state.WasRefusedByUs(o1);
         _ = state.WasRefusedByPeer(o2);
-        _ = state[o1];
+        // Revisit the same option while enable/disable requests are pending.
+        long trace = 0;
+        foreach (byte step in bytes)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            int option = (step & 16) == 0 ? o1 : o2;
+            Commands? reply = (step & 7) switch
+            {
+                0 => state.RequestEnable(option),
+                1 => state.RequestDisable(option),
+                2 => state.OfferEnable(option),
+                3 => state.OfferDisable(option),
+                4 => state.ReceivedWill(option, (step & 8) != 0),
+                5 => state.ReceivedWont(option),
+                6 => state.ReceivedDo(option, (step & 8) != 0),
+                _ => state.ReceivedDont(option),
+            };
+            var (local, remote) = state[option];
+            trace = FuzzSignature.Mix(trace, FuzzSignature.ForLongs((int?)reply ?? 0, (int)local, (int)remote));
+        }
+
         _ = StatusProtocol.BuildIsPayload(state);
         var isPayload = StatusProtocol.FrameStatusIs(bytes.Length == 0 ? [] : bytes[..Math.Min(bytes.Length, 32)]);
         var sendPayload = StatusProtocol.FrameStatusSend();
         _ = LineflowProtocol.IsDefined(o1);
         var (us, him) = state[o1];
-        return FuzzSignature.ForLongs(isPayload.Length, sendPayload.Length, (int)us, (int)him);
+        return FuzzSignature.ForLongs(trace, isPayload.Length, sendPayload.Length, (int)us, (int)him);
     }
 
     private static long DriveCharset(byte[] bytes, CancellationToken cancellationToken)

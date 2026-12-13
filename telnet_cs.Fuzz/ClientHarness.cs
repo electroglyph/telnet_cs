@@ -25,6 +25,9 @@ internal static class ClientHarness
         using FuzzStream stream = new();
         using var client = await Client.CreateAsync(stream, TimeSpan.FromSeconds(5), CancellationToken.None, [], skipProactiveNegotiation: true);
         client.MillisecondReadDelay = 1;
+        client.Settings.EnableMudOptions = true;
+        client.Settings.SendLocation = "room-12";
+        client.Settings.XDisplayLocation = ":0";
         foreach (var (start, length) in Feed.Chunks(bytes))
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -60,6 +63,9 @@ internal static class ClientHarness
         using FuzzStream stream = new();
         using var client = await Client.CreateAsync(stream, TimeSpan.FromSeconds(5), CancellationToken.None, [], skipProactiveNegotiation: true);
         client.MillisecondReadDelay = 1;
+        client.Settings.EnableMudOptions = true;
+        client.Settings.SendLocation = "room-12";
+        client.Settings.XDisplayLocation = ":0";
         foreach (var input in inputs)
         {
             var bytes = Truncate(input);

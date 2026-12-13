@@ -237,11 +237,13 @@ internal static class Program
         FuzzMode.Request => ["request"],
         FuzzMode.TlsSniff => ["tlssniff"],
         FuzzMode.Caps => ["caps"],
+        FuzzMode.Mccp4 => ["mccp4"],
+        FuzzMode.Loopback => ["loopback"],
         FuzzMode.Storm => ["storm"],
         FuzzMode.Both => ["parser", "session"],
         _ => ["parser", "session", "client", "auth", "codec", "encoding", "input",
             "write", "term", "mccp", "proto", "accept", "repl", "request",
-            "tlssniff", "caps", "storm"],
+            "tlssniff", "mccp4", "loopback", "caps", "storm"],
     };
 
     private static IReadOnlyList<FuzzInput> BuildSequence(string target, FuzzOptions options, int iteration)
@@ -254,7 +256,7 @@ internal static class Program
         List<FuzzInput> seq = [with(capacity: options.Rounds)];
         for (var r = 0; r < options.Rounds; r++)
         {
-            seq.Add(Mutator.GenerateForTarget(target, unchecked(options.Seed + iteration), r, options.MaxBytes));
+            seq.Add(Mutator.GenerateForTarget(target, options.Seed, unchecked(iteration * options.Rounds + r), options.MaxBytes));
         }
 
         return seq;
@@ -278,6 +280,8 @@ internal static class Program
         "request" => RequestHarness.RunAsync(seq[0], token),
         "tlssniff" => TlsSniffHarness.RunAsync(seq[0], token),
         "caps" => CapsHarness.RunAsync(seq[0], token),
+        "mccp4" => Mccp4Harness.RunAsync(seq[0], token),
+        "loopback" => LoopbackHarness.RunAsync(seq[0], token),
         "storm" => StormHarness.RunAsync(seq[0], token),
         _ => throw new ArgumentOutOfRangeException(nameof(target)),
     };

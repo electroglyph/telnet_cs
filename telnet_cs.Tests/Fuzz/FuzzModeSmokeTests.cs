@@ -34,6 +34,8 @@ namespace telnet_cs.Tests
         [InlineData("request")]
         [InlineData("tlssniff")]
         [InlineData("caps")]
+        [InlineData("mccp4")]
+        [InlineData("loopback")]
         [InlineData("storm")]
         public async Task FuzzMode_FixedSeedShortRun_ExitsClean(string mode)
         {

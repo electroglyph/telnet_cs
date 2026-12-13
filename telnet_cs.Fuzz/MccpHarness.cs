@@ -1,5 +1,6 @@
 namespace telnet_cs.Fuzz;
 
+using System.IO.Compression;
 using telnet_cs.IO;
 using telnet_cs.Transport;
 
@@ -21,8 +22,52 @@ internal static class MccpHarness
         cancellationToken.ThrowIfCancellationRequested();
         FeedRaw(input, cancellationToken);
         RoundTrip(input, cancellationToken);
+        CheckFooter(input, cancellationToken);
         var signature = await WriteFilterAsync(input, cancellationToken).ConfigureAwait(false);
         return signature;
+    }
+
+    private static void CheckFooter(FuzzInput input, CancellationToken token)
+    {
+        int format = input.Bytes.FirstOrDefault() % 3;
+        using MemoryStream wire = new();
+        using (Stream encoder = format switch
+        {
+            0 => new GZipStream(wire, CompressionLevel.Fastest, leaveOpen: true),
+            1 => new ZLibStream(wire, CompressionLevel.Fastest, leaveOpen: true),
+            _ => new DeflateStream(wire, CompressionLevel.Fastest, leaveOpen: true),
+        })
+        {
+            encoder.Write(input.Bytes);
+        }
+
+        using MccpDecompressor decoder = new() { StrictZlib = format == 1 };
+        foreach (byte value in wire.ToArray())
+        {
+            token.ThrowIfCancellationRequested();
+            decoder.Feed(value);
+        }
+
+        decoder.Feed(255);
+        decoder.Feed(241);
+        if (!decoder.StreamEnded || decoder.Failed || !decoder.TryTakeTrailing(out var iac) || iac != 255 ||
+            !decoder.TryTakeTrailing(out var nop) || nop != 241 || decoder.HasTrailing)
+        {
+            throw new InvalidDataException($"MCCP lost the footer or trailing command for format {format}.");
+        }
+
+        foreach (byte value in input.Bytes)
+        {
+            if (!decoder.TryTakeReady(out var decoded) || decoded != value)
+            {
+                throw new InvalidDataException($"MCCP changed the payload for format {format}.");
+            }
+        }
+
+        if (decoder.HasOutput)
+        {
+            throw new InvalidDataException("MCCP produced extra output.");
+        }
     }
 
     private static void FeedRaw(FuzzInput input, CancellationToken cancellationToken)

@@ -27,11 +27,11 @@ internal static class Mutator
     [
         255, 250, 240, 251, 252, 253, 254, 249, 248, 247, 242, 241, 239, 236,
         0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 13,
-        24, 31, 32, 33, 35, 36, 39, 42, 44, 69, 70, 86, 87, 90, 91, 93, 102,
+        24, 31, 32, 33, 35, 36, 39, 42, 44, 69, 70, 85, 86, 87, 88, 90, 91, 93, 102,
         104, 105, 118, 200, 201,
     ];
 
-    private static readonly byte[] MudOptions = [69, 70, 86, 87, 90, 91, 93, 102, 200, 201];
+    private static readonly byte[] MudOptions = [69, 70, 85, 86, 87, 88, 90, 91, 93, 102, 200, 201];
 
     private static List<byte[]>? s_external;
 
@@ -88,10 +88,19 @@ internal static class Mutator
     /// </summary>
     public static FuzzInput GenerateForTarget(string target, int seed, int iteration, int maxBytes) => target switch
     {
+        "parser" or "client" or "session" when iteration >= 0 && iteration % 4 == 0 && iteration / 4 < Corpus.WireCases.Length =>
+            WireCase(seed, iteration / 4, maxBytes),
         "storm" => GenerateStorm(seed, iteration, maxBytes),
         "repl" => GenerateRepl(seed, iteration, maxBytes),
         _ => Generate(seed, iteration, maxBytes),
     };
+
+    private static FuzzInput WireCase(int seed, int index, int maxBytes)
+    {
+        var wire = Corpus.WireCases[index];
+        var bytes = wire[..Math.Min(wire.Length, maxBytes)];
+        return new(bytes, PickSplits(new Random(unchecked(seed * 31 + index)), bytes.Length));
+    }
 
     /// <summary>
     /// Storm-shaped inputs: long bursts of negotiation verbs mixed with
@@ -552,11 +561,11 @@ internal static class Mutator
 
     private static readonly byte[] NegotiationOptions =
     [
-        0, 1, 3, 5, 6, 18, 24, 25, 31, 32, 33, 34, 35, 36, 39, 42, 44,
-        69, 70, 86, 87, 90, 91, 93, 102, 200, 201, 255,
+        0, 1, 3, 5, 6, 18, 23, 24, 25, 31, 32, 33, 34, 35, 36, 39, 42, 44,
+        69, 70, 85, 86, 87, 88, 90, 91, 93, 102, 200, 201, 255,
     ];
 
-    private static byte[] BuildTargetedFrame(Random random) => random.Next(20) switch
+    private static byte[] BuildTargetedFrame(Random random) => random.Next(22) switch
     {
         0 => NegotiationStorm(random),
         1 => NawsFrame(random),
@@ -577,6 +586,8 @@ internal static class Mutator
         16 => ComPortFrame(random),
         17 => AardwolfFrame(random),
         18 => TlsHelloFrame(random),
+        19 => Corpus.WireCases[random.Next(Corpus.WireCases.Length)],
+        20 => Frame(88, [(byte)random.Next(1, 4), .. RandomBytes(random, random.Next(32))]),
         _ => TextRun(random),
     };
 
@@ -674,12 +685,14 @@ internal static class Mutator
         };
     }
 
-    private static byte[] LinemodeFrame(Random random) => random.Next(5) switch
+    private static byte[] LinemodeFrame(Random random) => random.Next(6) switch
     {
         0 => Frame(34, [1, (byte)random.Next(256)]),
         1 => Frame(34, [1, (byte)random.Next(256), (byte)random.Next(256)]),
         2 => Frame(34, [2, .. RandomBytes(random, random.Next(0, 7))]),
         3 => SlcFrame(random),
+        4 => Protocol.EnvironmentProtocol.FrameSubnegotiation(34,
+            [253, 2, .. RandomBytes(random, random.Next(2) == 0 ? 16 : 32)]),
         _ => Frame(34, [(byte)random.Next(4, 256), .. RandomBytes(random, random.Next(0, 8))]),
     };
 
@@ -689,7 +702,7 @@ internal static class Mutator
         var triplets = random.Next(0, 5);
         for (var i = 0; i < triplets; i++)
         {
-            body.Add((byte)random.Next(0, 14));
+            body.Add((byte)random.Next(0, 32));
             body.Add((byte)random.Next(256));
             body.Add((byte)random.Next(256));
         }

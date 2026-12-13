@@ -2,6 +2,7 @@ namespace telnet_cs.Fuzz;
 
 using System.Threading;
 using System.Threading.Tasks;
+using telnet_cs.Protocol;
 using telnet_cs.Server;
 
 /// <summary>
@@ -30,24 +31,50 @@ internal static class RequestHarness
         {
             MillisecondReadDelay = 1,
         };
-        // Establish WILL state first: the requesters refuse to SEND without
-        // a peer WILL, so the answers only flow after these priming reads.
-        var body = input.Bytes.Length > 1 ? input.Bytes[1..] : [];
-        foreach (var (start, length) in Feed.Chunks(new FuzzInput(body, [])))
+        int flags = input.Bytes.FirstOrDefault();
+        int which = flags % 7;
+        byte[] codes = [24, 32, 35, 36, 39, 42, 23];
+        byte option = codes[which];
+        byte[]? types = null;
+        if ((flags & 8) != 0)
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            stream.Enqueue(body.AsSpan(start, length));
-            _ = await session.ReadAsync(TimeSpan.FromMilliseconds(15), cancellationToken).ConfigureAwait(false);
+            // Keep both unagreed requests and requests with a real WILL.
+            stream.Enqueue([255, 251, option]);
+            if (which is 3 or 4)
+            {
+                types = [.. Enumerable.Repeat<byte[]>([0, 65, 2, 3, 255], 1 + flags % 80).SelectMany(static entry => entry)];
+            }
         }
 
-        var which = input.Bytes.Length == 0 ? 0 : input.Bytes[0] % 7;
+        if ((flags & 16) != 0)
+        {
+            byte[] payload = which switch
+            {
+                0 => [0, .. "xterm"u8],
+                1 => [0, .. "9600,38400"u8],
+                2 => [0, .. "host:0"u8],
+                3 or 4 => [0, 0, .. "TERM"u8, 1, .. "ansi"u8],
+                5 => [2, .. "UTF-8"u8],
+                _ => [.. "here"u8],
+            };
+            stream.Enqueue(EnvironmentProtocol.FrameSubnegotiation(option, payload));
+        }
+
+        foreach (var (start, length) in Feed.Chunks(input))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            int skip = start == 0 && length > 0 ? 1 : 0;
+            stream.Enqueue(input.Bytes.AsSpan(start + skip, length - skip));
+            _ = await session.ReadAsync(TimeSpan.FromMilliseconds(1), cancellationToken).ConfigureAwait(false);
+        }
+
         var collected = which switch
         {
             0 => string.Join("\n", await session.RequestTerminalTypesAsync(PollTimeout, cancellationToken).ConfigureAwait(false)),
             1 => await session.RequestTerminalSpeedAsync(PollTimeout, cancellationToken).ConfigureAwait(false) ?? string.Empty,
             2 => await session.RequestXDisplayAsync(PollTimeout, cancellationToken).ConfigureAwait(false) ?? string.Empty,
-            3 => Flatten(await session.RequestEnvironmentAsync(PollTimeout, null, cancellationToken).ConfigureAwait(false)),
-            4 => Flatten(await session.RequestNewEnvironmentAsync(PollTimeout, null, cancellationToken).ConfigureAwait(false)),
+            3 => Flatten(await session.RequestEnvironmentAsync(PollTimeout, types, cancellationToken).ConfigureAwait(false)),
+            4 => Flatten(await session.RequestNewEnvironmentAsync(PollTimeout, types, cancellationToken).ConfigureAwait(false)),
             5 => await session.RequestCharsetAsync(PollTimeout, cancellationToken).ConfigureAwait(false) ?? string.Empty,
             _ => await session.RequestSendLocationAsync(PollTimeout, cancellationToken).ConfigureAwait(false) ?? string.Empty,
         };

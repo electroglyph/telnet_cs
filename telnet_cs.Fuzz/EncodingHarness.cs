@@ -26,6 +26,7 @@ internal static class EncodingHarness
             cancellationToken.ThrowIfCancellationRequested();
             hash = FuzzSignature.Mix(hash, DecodeSplit(codepage, input));
             EncodeAll(codepage, input, cancellationToken);
+            hash = FuzzSignature.Mix(hash, EncodeSplit(codepage, input));
         }
 
         LookupAll(input, cancellationToken);
@@ -63,9 +64,38 @@ internal static class EncodingHarness
         _ = decoder.GetChars(bytes, 0, bytes.Length, chars, 0, flush: true);
     }
 
+    private static long EncodeSplit(int codepage, FuzzInput input)
+    {
+        var fallback = new EncoderReplacementFallback(input.Bytes.FirstOrDefault() % 2 == 0 ? "?" : string.Empty);
+        var encoding = TelnetEncodingProvider.Instance.GetEncoding(codepage, fallback, DecoderFallback.ReplacementFallback);
+        ArgumentNullException.ThrowIfNull(encoding);
+        // Include split CRLF, non-BMP characters and unpaired surrogates even on short inputs.
+        string text = $"{FuzzText.Latin1(input.Bytes, 128)}\r\n\U0001F600\uD800X\uDC00";
+        var chars = text.ToCharArray();
+        int split = (int)((ulong)FuzzSignature.ForBytes(input.Bytes) % (uint)chars.Length);
+        var expected = encoding.GetBytes(text);
+        var buffer = new byte[encoding.GetMaxByteCount(chars.Length) + 8];
+        var encoder = encoding.GetEncoder();
+        int count = encoder.GetByteCount(chars, 0, split, false);
+        int first = encoder.GetBytes(chars, 0, split, buffer, 0, false);
+        int last = encoder.GetBytes(chars, split, chars.Length - split, buffer, first, true);
+        encoder.Reset();
+        if (first != count || !expected.AsSpan().SequenceEqual(buffer.AsSpan(0, first + last)))
+        {
+            throw new InvalidDataException($"Split encode diverged on codepage {codepage} at {split}.");
+        }
+
+        return FuzzSignature.ForBytes(expected);
+    }
+
     private static void LookupAll(FuzzInput input, CancellationToken cancellationToken)
     {
         var name = FuzzText.Latin1(input.Bytes, 24);
+        if (name.Length == 0)
+        {
+            name = "atascii";
+        }
+
         _ = TelnetEncodingProvider.Instance.GetEncoding(name);
         _ = TelnetEncodingProvider.Instance.GetEncoding(
             name, EncoderFallback.ExceptionFallback, DecoderFallback.ExceptionFallback);
@@ -76,6 +106,15 @@ internal static class EncodingHarness
                 80001 + (input.Bytes[0] % 6),
                 EncoderFallback.ReplacementFallback,
                 DecoderFallback.ReplacementFallback);
+        }
+
+        string[] aliases = ["atascii", "atari8bit", "atari-8bit", "petscii", "cbm", "commodore",
+            "c64", "c128", "atarist", "atari", "big5bbs", "big5-bbs", "big5-pcman", "big5-pcmanx", "big5-ptt"];
+        string alias = aliases[input.Bytes.FirstOrDefault() % aliases.Length];
+        var codec = TelnetEncodingProvider.Instance.GetEncoding(alias, EncoderFallback.ReplacementFallback, DecoderFallback.ReplacementFallback);
+        if (codec is null || TelnetEncodings.RequiresBinaryMode(alias) != (codec.WebName != "big5bbs"))
+        {
+            throw new InvalidDataException($"Unexpected encoding policy for {alias}.");
         }
 
         cancellationToken.ThrowIfCancellationRequested();
@@ -111,6 +150,7 @@ internal static class EncodingHarness
         var tail = new char[16];
         var flushed = decoder.GetChars([], 0, 0, tail, 0, flush: true);
         incremental.Append(tail, 0, flushed);
+        decoder.Reset();
 
         // Differential oracle: split incremental decode must agree with the
         // one-shot decode of the same bytes. A divergence means decoder
