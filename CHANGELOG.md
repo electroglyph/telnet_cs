@@ -6,6 +6,10 @@
 
 - Expand fuzz coverage for Telnet commands, negotiation, extensions and encodings. Add MCCP4 and loopback modes.
 
+### Fixed
+
+- Restore saved chunk boundaries when replaying single-input fuzz crashes.
+
 ## [0.22.1] - 2026-12-12
 
 ### Fixed

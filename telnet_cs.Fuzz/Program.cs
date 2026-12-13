@@ -156,16 +156,16 @@ internal static class Program
 
     /// <summary>
     /// Replays one input file through every selected harness exactly once
-    /// (single round, no splits): prints the outcome per harness, minimizes
+    /// (single round, restoring saved splits): prints the outcome per harness, minimizes
     /// unexpected exceptions for display only, and saves nothing. Exit 1 when
     /// any harness raised an unexpected exception.
     /// </summary>
     private static async Task<int> ReplayAsync(FuzzOptions options)
     {
-        byte[] bytes;
+        FuzzInput input;
         try
         {
-            bytes = await File.ReadAllBytesAsync(options.InputFile).ConfigureAwait(false);
+            input = await CrashReporter.LoadAsync(options.InputFile, CancellationToken.None).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
@@ -173,6 +173,7 @@ internal static class Program
             return 2;
         }
 
+        var bytes = input.Bytes;
         if (bytes.Length == 0)
         {
             Console.WriteLine($"--input '{options.InputFile}' is empty.");
@@ -182,7 +183,6 @@ internal static class Program
         var crashes = 0;
         foreach (var target in TargetsFor(options.Mode))
         {
-            FuzzInput input = new(bytes, []);
             using CancellationTokenSource guard = new(TimeSpan.FromMilliseconds(options.PerIterTimeoutMs));
             try
             {

@@ -69,6 +69,40 @@ internal static class CrashReporter
         return hash.ToString("x16", System.Globalization.CultureInfo.InvariantCulture);
     }
 
+    internal static async Task<FuzzInput> LoadAsync(string path, CancellationToken cancellationToken)
+    {
+        var bytes = await File.ReadAllBytesAsync(path, cancellationToken).ConfigureAwait(false);
+        var report = Path.ChangeExtension(path, ".txt");
+        if (!path.EndsWith(".bin", StringComparison.OrdinalIgnoreCase) || !File.Exists(report))
+        {
+            return new(bytes, []);
+        }
+
+        var lines = await File.ReadAllLinesAsync(report, cancellationToken).ConfigureAwait(false);
+        int hex = Array.LastIndexOf(lines, "hex:");
+        var splits = Array.Find(lines, line => line.StartsWith("splits: ", StringComparison.Ordinal));
+        if (hex < 0 || hex + 1 >= lines.Length || lines[hex + 1] != Convert.ToHexString(bytes)
+            || splits is null or "splits: -")
+        {
+            return new(bytes, []);
+        }
+
+        List<int> points = [];
+        int previous = 0;
+        foreach (var fieldValue in splits[8..].Split(','))
+        {
+            if (!int.TryParse(fieldValue, out int point) || point <= previous || point >= bytes.Length)
+            {
+                throw new InvalidDataException($"Invalid split points in {report}.");
+            }
+
+            points.Add(point);
+            previous = point;
+        }
+
+        return new(bytes, [.. points]);
+    }
+
     public static async Task SaveAsync(
         string outDir,
         string target,
