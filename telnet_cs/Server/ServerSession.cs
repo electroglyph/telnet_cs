@@ -74,6 +74,8 @@ public partial class ServerSession : TelnetSessionBase
     // the gate only ever guards a single publish.
     private readonly Lock mccpFilterGate = new();
 
+    private bool CanOfferMccp4 => Settings.OfferMccp4 && !IsTls && !Settings.DisableAllNegotiation;
+
     /// <inheritdoc/>
     protected override IByteStream WriteStream
     {
@@ -81,7 +83,8 @@ public partial class ServerSession : TelnetSessionBase
         {
             lock (mccpFilterGate)
             {
-                return mccp2Filter ?? ByteStream;
+                return mccp2Filter ?? SelectCompressionStream(CanOfferMccp4,
+                    Settings.AcceptMccp4 && !IsTls && !Settings.DisableAllNegotiation, Settings.EnableMccp4Zstd, Context.NoteWritten);
             }
         }
     }
@@ -131,7 +134,7 @@ public partial class ServerSession : TelnetSessionBase
         // constructs the session before throwing below (same shape as Client).
         ArgumentNullException.ThrowIfNull(options);
         Settings = options;
-        IsTls = isTls;
+        IsTls = isTls || byteStream is TcpByteStream { IsTls: true };
         // The setter arms the idle timer, so no separate start call follows.
         Timeout = options.IdleTimeout;
         StartHandshakeTimer();

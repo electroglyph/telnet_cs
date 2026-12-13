@@ -18,6 +18,8 @@ public partial class ByteStreamHandler
         InSynchDiscard = true;
     }
 
+    private IByteStream TransportStream => byteStream is Mccp4Stream view ? view.Inner : byteStream;
+
     private void NoteInboundByte(int raw)
     {
         if (raw == -1)
@@ -108,7 +110,7 @@ public partial class ByteStreamHandler
     private int TakeWireByte()
     {
         int next = byteStream.ReadByte();
-        if (next == -1 && byteStream is Transport.TcpByteStream or Transport.DuplexEnd)
+        if (next == -1 && TransportStream is TcpByteStream or DuplexEnd)
         {
             byteStream.Close();
         }
@@ -118,6 +120,11 @@ public partial class ByteStreamHandler
 
     private int TryReadByteCore()
     {
+        if (byteStream is Mccp4Stream stream && (stream.Decoder is not null || stream.ExpectedWontByte != 0))
+        {
+            return ReadMccp4Byte(stream);
+        }
+
         var mccp = MccpStream;
         if (mccp is not null)
         {

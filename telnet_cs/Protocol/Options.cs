@@ -115,6 +115,8 @@ public enum Options
     Mccp2 = 86,
     /// <summary>MCCP version 3 compression, client-to-server zlib (87).</summary>
     Mccp3 = 87,
+    /// <summary>MCCP4 compression (option 88, draft 05).</summary>
+    Mccp4 = 88,
     /// <summary>MUD Sound Protocol (MSP, 90).</summary>
     Msp = 90,
     /// <summary>MUD eXtension Protocol (MXP, 91).</summary>

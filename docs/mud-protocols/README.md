@@ -1,4 +1,16 @@
-# MUD protocol reference copies
+# MUD protocol references
+
+## Compression extensions
+
+| Guide | Protocol (option) | Specification |
+| --- | --- | --- |
+| [MCCP4](../mccp4.md) | MCCP4 — 88 | [Draft 05](https://www.last-outpost.com/LO/protocols/mccpx/draft-rahjiii-MCCPX-05.md) |
+
+The [MCCP4 codec](../../telnet_cs/Protocol/Mccp4Protocol.cs) negotiates
+Zstandard or deflate independently for each direction. The guide is local
+documentation. The draft is hosted externally.
+
+## Local reference copies
 
 Local copies of third-party MUD client protocol specifications, stored as
 ground truth for the `GMCP` / `MSDP` / `MSSP` / `MSP` / `MXP` / `ZMP` /

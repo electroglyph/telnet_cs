@@ -248,6 +248,20 @@ public partial class ByteStreamHandler
             return;
         }
 
+        if (inputOption == Mccp4Protocol.Option && !SilenceNegotiation && byteStream is Mccp4Stream stream)
+        {
+            if (inputVerb == (int)Commands.Dont)
+            {
+                await stream.StopAsync(true, internalCancellation.Token).ConfigureAwait(false);
+                return;
+            }
+
+            if (inputVerb == (int)Commands.Wont)
+            {
+                stream.ReceiveWont();
+            }
+        }
+
         var (usBefore, himBefore) = Negotiation[inputOption];
         Commands? reply = null;
         if (!SilenceNegotiation)
@@ -320,6 +334,22 @@ public partial class ByteStreamHandler
         if (mccpAgreementLost)
         {
             TeardownInboundMccp(inputOption);
+        }
+
+        if (inputOption == Mccp4Protocol.Option && inputVerb == (int)Commands.Will &&
+            byteStream is Mccp4Stream mccp4 && !IsTlsActive)
+        {
+            if (reply == Commands.Do)
+            {
+                bool zstd = mccp4.Zstd;
+                await SendNegotiation(inputOption, Mccp4Protocol.AcceptList(zstd)).ConfigureAwait(false);
+                mccp4.AdvertisedZstd = zstd;
+            }
+
+            if (OfferMccp4OnWill && !mccp4.Offered)
+            {
+                await mccp4.OfferAsync(internalCancellation.Token).ConfigureAwait(false);
+            }
         }
 
         if (inputOption == (int)Options.WindowSize && inputVerb == (int)Commands.Do && reply is Commands.Will)
@@ -464,11 +494,17 @@ public partial class ByteStreamHandler
 
     private bool WeAgree(int inputOption, bool peerWill)
     {
+        if (inputOption == Mccp4Protocol.Option)
+        {
+            return peerWill && !IsTlsActive && byteStream is Mccp4Stream { Accept: true }
+                && !Mccp4Protocol.LegacyPending(Negotiation) && !Mccp2Active && !Mccp3Active;
+        }
+
         if (inputOption == (int)Options.Mccp2 || inputOption == (int)Options.Mccp3)
         {
             // The reference refuses MCCP unless compression is opted in,
             // and always over TLS (CRIME/BREACH).
-            return EnableMccp && !IsTlsActive;
+            return EnableMccp && !IsTlsActive && !Mccp4Protocol.Pending(Negotiation, Mccp4Protocol.Option);
         }
 
         if (inputOption == (int)Options.COMPortControl)
@@ -601,7 +637,9 @@ public partial class ByteStreamHandler
         // fired), so no further data can arrive.
         if (!byteStream.Connected)
         {
-            return false;
+            // The last compressed block may have produced many pending
+            // bytes before the peer closed the underlying transport.
+            return byteStream is Mccp4Stream { Decoder.HasOutput: true };
         }
 
         // Drain immediately while bytes wait. Otherwise yield every idle

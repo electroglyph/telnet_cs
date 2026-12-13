@@ -115,6 +115,14 @@ public partial class Client
 
             if (!skipProactiveNegotiation)
             {
+                // Draft 05 §5 gives MCCP4 priority even if legacy offers
+                // appear earlier in the caller's option sequence.
+                if (pending.Contains((Commands.Will, Options.Mccp4)))
+                {
+                    client.Settings.OfferMccp4 = true;
+                    await client.OfferMccp4Async(cancellationToken).ConfigureAwait(false);
+                }
+
                 foreach (var option in pending)
                 {
                     await client.NegotiateOption(option.Command, option.Option).ConfigureAwait(false);
@@ -211,6 +219,10 @@ public partial class Client
             if (options is not null)
             {
                 client.ApplyOptions(options);
+                if (options.OfferMccp4 && !SkipProactiveOptionNegotiation)
+                {
+                    await client.OfferMccp4Async(cancellationToken).ConfigureAwait(false);
+                }
             }
 
             return client;
@@ -317,6 +329,12 @@ public partial class Client
     /// </summary>
     private Task NegotiateOption(Commands command, Options option)
     {
+        if (option == Options.Mccp4 || (option is Options.Mccp1 or Options.Mccp2 or Options.Mccp3 &&
+            Mccp4Protocol.Pending(Negotiation, Mccp4Protocol.Option)))
+        {
+            return Task.CompletedTask;
+        }
+
         Commands? verb = command switch
         {
             Commands.Do => Negotiation.RequestEnable((int)option),

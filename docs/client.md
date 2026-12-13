@@ -1,6 +1,6 @@
 # Client usage guide
 
-Last verified: 2026-09-18 (suite 1745/1745 green).
+This guide covers telnet_cs 0.22.0.
 
 The client lives in the `telnet_cs.Client` namespace. The main type is
 `Client` (implements `IClient`); options are carried by the
@@ -63,7 +63,10 @@ start reading:
 | `XDisplayLocation`, `SendLocation` | X-DISPLAY / SNDLOC answers |
 | `TextEncoding` | Decode charset plus BINARY-path encode charset (default UTF-8; null = legacy Latin-1; non-BINARY writes stay strict ASCII) and advertises `LANG=en_US.<WebName minus "-">` (`C` when null) |
 | `AllowRemoteEcho` | Retained for compatibility. The client always refuses inbound `DO ECHO` |
-| `EnableMccp` | Enable inbound MCCP2 and outbound MCCP3 compression. Defaults to on. Compression is refused over TLS |
+| `AcceptMccp4` | Accept [MCCP4](mccp4.md) (option 88) from the server. Defaults off. Both directions refuse compression over TLS |
+| `OfferMccp4` | Offer outgoing MCCP4. Defaults off. Passive clients wait for the server offer or an explicit `OfferMccp4Async()` |
+| `EnableMccp4Zstd` | Allow Zstandard alongside deflate for MCCP4. Defaults on |
+| `EnableMccp` | Enable inbound MCCP2 and outbound MCCP3 independently of MCCP4. Defaults on. Compression is refused over TLS |
 | `AnswerAreYouThere` | Reply to inbound `IAC AYT` with the printable line `[yes]\r\n`. Defaults to off |
 | `EnableMudOptions` / `EnableComPort` | Agree MUD options (default off) / RFC 2217 framing (default on) |
 | `Log`, `IsWriteConsole`, `EnableBell` | Diagnostics, console echo, BEL setting (currently no effect — BEL arrives as data) |
@@ -185,7 +188,7 @@ third TTYPE answer.
 
 ## References
 
-- [MUD protocol notes](mud-protocols/README.md) (`MSDP`, `MSSP`, `GMCP`,
-  `MCCP`, `MTTS`, `MXP`, `MSP`, `ZMP`, `ATCP`) and the [RFC texts](telnet-rfcs/)
-  are the wire ground truth; [divergences](divergences.md) logs intentional
-  deviations. The [fuzz harness](fuzz.md) exercises these paths.
+- The [MUD protocol index](mud-protocols/README.md) covers MSDP, MSSP,
+  GMCP, MCCP2, MCCP3, [MCCP4](mccp4.md), MTTS, MXP, MSP, ZMP and ATCP.
+- See the [Telnet RFCs](telnet-rfcs/), [differences from telnetlib3](divergences.md)
+  and [fuzz harness guide](fuzz.md).

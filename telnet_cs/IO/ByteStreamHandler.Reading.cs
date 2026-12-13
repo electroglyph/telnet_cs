@@ -74,6 +74,7 @@ public partial class ByteStreamHandler
         // nothing held and returns empty the same way).
         if (!byteStream.Connected && !IsResponsePending)
         {
+            CheckMccp4EndOfInput();
             return DecodeText([], TextEncoding, flush: true);
         }
 
@@ -127,7 +128,13 @@ public partial class ByteStreamHandler
         }
 
         FinishChangedEncoding();
-        var read = DecodeResult(CollectionsMarshal.AsSpan(rawBytes), !byteStream.Connected && !IsResponsePending);
+        bool endOfInput = !byteStream.Connected && !IsResponsePending;
+        if (endOfInput)
+        {
+            CheckMccp4EndOfInput();
+        }
+
+        var read = DecodeResult(CollectionsMarshal.AsSpan(rawBytes), endOfInput);
 
         if (decoded is not null)
         {

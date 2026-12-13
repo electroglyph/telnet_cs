@@ -5,6 +5,7 @@ using System.Collections.Generic;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
+using telnet_cs.IO;
 using telnet_cs.Protocol;
 using telnet_cs.Transport;
 
@@ -89,6 +90,26 @@ public partial class ServerSession
         if (Settings.RequestLinemode)
         {
             await RequestEnableAsync(Options.LineMode, cancellationToken).ConfigureAwait(false);
+        }
+
+        // A manual offer may already have completed before the advanced
+        // preset. Only another explicit call should reopen negotiation.
+        if (CanOfferMccp4 && WriteStream is Mccp4Stream { Offered: false })
+        {
+            await OfferMccp4Async(cancellationToken).ConfigureAwait(false);
+        }
+
+        await OfferLegacyCompressionAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    private bool legacyOffersDeferred;
+
+    private async Task OfferLegacyCompressionAsync(CancellationToken cancellationToken)
+    {
+        legacyOffersDeferred = Mccp4Protocol.Pending(Negotiation, Mccp4Protocol.Option);
+        if (legacyOffersDeferred)
+        {
+            return;
         }
 
         // Outbound MCCP2 is explicit opt-in (never over TLS): the

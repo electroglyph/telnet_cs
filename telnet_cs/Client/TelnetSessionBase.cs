@@ -141,13 +141,9 @@ public abstract partial class TelnetSessionBase : IBaseClient
     protected IByteStream ByteStream => byteStream;
 
     /// <summary>
-    /// Gets the stream outbound bytes are written to. The base
-    /// implementation is the raw connection stream; the server session
-    /// overrides it with its MCCP2 compressing view once the peer
-    /// accepts outbound compression, so every writer (session methods,
-    /// per-read handlers, go-ahead) compresses without knowing about it.
-    /// Reads, connection checks and closes always use
-    /// <see cref="ByteStream"/> directly.
+    /// Gets the stream used for application data and Telnet control frames.
+    /// The base implementation returns <see cref="ByteStream"/>. Clients and
+    /// servers route writes through the negotiated MCCP3, MCCP2 or MCCP4 encoder.
     /// </summary>
     protected virtual IByteStream WriteStream => ByteStream;
 
@@ -438,6 +434,14 @@ public abstract partial class TelnetSessionBase : IBaseClient
     protected static Commands? ResolveEnableRequest(NegotiationState negotiation, Options telnetOption)
     {
         ArgumentNullException.ThrowIfNull(negotiation);
+        // MCCP4 begins with the sender's WILL. A standalone DO would
+        // bypass the receiver's encoding advertisement and TLS policy.
+        if (telnetOption == Options.Mccp4 || (telnetOption is Options.Mccp1 or Options.Mccp2 or Options.Mccp3 &&
+            Mccp4Protocol.Pending(negotiation, Mccp4Protocol.Option)))
+        {
+            return null;
+        }
+
         return telnetOption == Options.TimingMark
           ? negotiation.RequestTimingMark()
           : negotiation.RequestEnable((int)telnetOption);

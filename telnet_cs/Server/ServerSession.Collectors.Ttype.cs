@@ -460,6 +460,11 @@ public partial class ServerSession
 
         await MaybeSendEnvironmentRequestAsync(cancellationToken).ConfigureAwait(false);
         await CheckEncodingAsync(cancellationToken).ConfigureAwait(false);
+        if (legacyOffersDeferred && WriteStream is Mccp4Stream { FailedOffer: true })
+        {
+            await OfferLegacyCompressionAsync(cancellationToken).ConfigureAwait(false);
+        }
+
         await MaybeStartMccp2Async(cancellationToken).ConfigureAwait(false);
     }
 

@@ -390,7 +390,7 @@ public partial class ByteStreamHandler
     /// <param name="inputOption">The MCCP option (MCCP2 or MCCP3).</param>
     private bool MccpStartAllowed(int inputOption)
     {
-        return EnableMccp && !IsTlsActive &&
+        return EnableMccp && !IsTlsActive && !Mccp4Protocol.Pending(Negotiation, Mccp4Protocol.Option) &&
             (Negotiation.IsEnabledByPeer(inputOption) || Negotiation.IsEnabledByUs(inputOption));
     }
 

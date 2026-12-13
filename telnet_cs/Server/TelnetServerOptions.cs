@@ -148,6 +148,22 @@ public class TelnetServerOptions
     public bool EnableMccp { get; set; } = true;
 
     /// <summary>
+    /// Offer MCCP4 (option 88) for outgoing data. Off by default and refused over TLS.
+    /// The advanced preset offers MCCP4 before configured MCCP2 and MCCP3 offers.
+    /// </summary>
+    public bool OfferMccp4 { get; set; }
+
+    /// <summary>Accept incoming MCCP4 offers. Off by default and refused over TLS.</summary>
+    public bool AcceptMccp4 { get; set; }
+
+    /// <summary>
+    /// Allow Zstandard alongside zlib deflate for MCCP4. Defaults to <c>true</c>.
+    /// Set to <c>false</c> for deflate only. Enable each direction separately
+    /// with <see cref="OfferMccp4"/> and <see cref="AcceptMccp4"/>.
+    /// </summary>
+    public bool EnableMccp4Zstd { get; set; } = true;
+
+    /// <summary>
     /// Gets or sets whether sessions offer outbound MCCP2 compression
     /// (<c>WILL MCCP2</c>, option 86) in the advanced preset. Defaults to
     /// <c>false</c>: offering is explicit opt-in (like the reference
@@ -477,32 +493,25 @@ public class TelnetServerOptions
     public int MaxMudKeys { get; set; } = 128;
 
     /// <summary>
-    /// Gets or sets the maximum outstanding decompressed bytes queued in
-    /// the MCCP decompressor. A continuous MCCP stream legitimately
-    /// exceeds any lifetime total over hours, so this bounds queued
-    /// output, not lifetime output. On exceed the queue clears, the
-    /// stream marks failed, and the existing corrupt path runs
-    /// (DONT/WONT plus resume plaintext) with <c>mccp-output-cap:</c>
-    /// logged. Defaults to 256 KiB; <c>0</c> means unlimited.
+    /// Gets or sets the maximum queued decompressed output. The default is
+    /// 256 KiB. Zero disables this limit. On overflow, MCCP2/3 logs
+    /// <c>mccp-output-cap:</c> and resumes plaintext. MCCP4 closes the connection.
     /// </summary>
     public int MaxDecompressedBytes { get; set; } = 256 * 1024;
 
     /// <summary>
-    /// Gets or sets the maximum decompression ratio (decompressed per
-    /// compressed byte) enforced only after floors (64 KiB decompressed
-    /// and 1 KiB compressed) so tiny legit streams never false-positive.
-    /// Defaults to 100; <c>0</c> means unlimited.
+    /// Gets or sets the maximum ratio of output bytes to compressed input bytes.
+    /// Checks start at 64 KiB of output. MCCP2/3 also requires 1 KiB of input.
+    /// Exceeding the ratio stops MCCP2/3 compression or closes the MCCP4 connection.
+    /// The default is 100. Zero disables this limit.
     /// </summary>
     public int MaxDecompressionRatio { get; set; } = 100;
 
     /// <summary>
-    /// Gets or sets the maximum compressed input bytes retained by the
-    /// MCCP decompressor. The input buffer is never compacted by design
-    /// (end-confirmation re-examines consumed bytes), so growth is
-    /// bounded by this cap instead: on exceed the stream marks failed,
-    /// clears queued output, logs <c>mccp-output-cap:</c>, and the
-    /// handler refuses compression and resumes plaintext. Defaults to 8
-    /// MiB; <c>0</c> means unlimited.
+    /// Gets or sets the maximum compressed input. MCCP2/3 counts retained bytes
+    /// and stops compression on overflow. MCCP4 counts input since the last
+    /// decoded output and closes the connection on overflow.
+    /// The default is 8 MiB. Zero disables this limit.
     /// </summary>
     public int MaxCompressedBytes { get; set; } = 8 * 1024 * 1024;
 

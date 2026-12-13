@@ -2,7 +2,23 @@
 
 ## [Unreleased]
 
+## [0.22.0] - 2026-12-12
+
+### Added
+
+- Add opt-in [MCCP4](docs/mccp4.md) (option 88, draft 05) for clients and servers.
+  Each direction negotiates Zstandard or zlib deflate and can stop and restart independently.
+- Offer MCCP4 before MCCP2/3 and fall back to configured server offers if MCCP4 fails.
+- Include MCCP4 control frames in session counters and reject corrupt or truncated streams.
 - Server sessions can offer GMCP, receive UTF-8 JSON messages and send framed replies while GMCP is enabled.
+
+### Fixed
+
+- Apply updated MCCP4 settings on the next negotiation and honor the encoding list already advertised.
+- Avoid repeating a refused server offer when the advanced preset runs.
+- Prevent explicit COMPRESS (option 85) requests from overlapping MCCP4 negotiation.
+- Keep compression disabled on TLS transports even when client settings change.
+- Prevent retries after a failed compressed write has advanced the MCCP4 encoder.
 
 ## [0.21.2] - 2026-12-12
 

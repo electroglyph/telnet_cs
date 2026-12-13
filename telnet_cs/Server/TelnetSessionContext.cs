@@ -44,8 +44,7 @@ public sealed class TelnetSessionContext
 
     /// <summary>
     /// Gets the count of outbound Telnet bytes written, including negotiation
-    /// frames and IAC escaping. Counts bytes before MCCP compression, matching
-    /// telnetlib3's transmit counter.
+    /// frames and IAC escaping. Counts bytes before MCCP2, MCCP3 or MCCP4 compression.
     /// </summary>
     public long CharsSent { get; private set; }
 

@@ -153,6 +153,22 @@ public record TelnetClientOptions
     public bool EnableMccp { get; set; } = true;
 
     /// <summary>
+    /// Offer MCCP4 (option 88) for outgoing data. Off by default and refused over TLS.
+    /// Passive clients wait for the server offer or a call to <c>OfferMccp4Async</c>.
+    /// </summary>
+    public bool OfferMccp4 { get; set; }
+
+    /// <summary>Accept incoming MCCP4 offers. Off by default and refused over TLS.</summary>
+    public bool AcceptMccp4 { get; set; }
+
+    /// <summary>
+    /// Allow Zstandard alongside zlib deflate for MCCP4. Defaults to <c>true</c>.
+    /// Set to <c>false</c> for deflate only. Enable each direction separately
+    /// with <see cref="OfferMccp4"/> and <see cref="AcceptMccp4"/>.
+    /// </summary>
+    public bool EnableMccp4Zstd { get; set; } = true;
+
+    /// <summary>
     /// Whether the MUD options other than GMCP/ZMP (MSDP, MSSP, MSP,
     /// MXP, Aardwolf, ATCP) may be agreed. False (the default) declines
     /// them, like the reference client, which only agrees when explicitly

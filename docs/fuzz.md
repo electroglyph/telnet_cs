@@ -16,6 +16,13 @@ mutated inputs under a per-iteration hang guard: `parser`, `session`,
 `proto`, `accept`, `repl`, `request`, `tlssniff`, `caps`, `storm`
 (`both`/`all` combine them).
 
+The `mccp` mode exercises the MCCP2/3 codecs. To check [MCCP4](mccp4.md)
+negotiation, streaming and shutdown, run the dedicated tests.
+
+```sh
+dotnet test telnet_cs.sln -c Release --filter "FullyQualifiedName~Mccp4"
+```
+
 ## Useful invocations
 
 ```sh

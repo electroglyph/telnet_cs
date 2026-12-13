@@ -800,7 +800,8 @@ public partial class ByteStreamHandler : IByteStreamHandler
     /// </summary>
     private bool MccpHasOutput
     {
-        get => MccpStream is not null && (MccpStream.HasOutput || MccpStream.HasTrailing);
+        get => byteStream is Mccp4Stream { Decoder.HasOutput: true } ||
+            MccpStream is not null && (MccpStream.HasOutput || MccpStream.HasTrailing);
     }
 
     /// <summary>

@@ -37,6 +37,8 @@ namespace telnet_cs.Tests
                 ServerCertificate = cert,
                 OfferMccp2 = true,
                 OfferMccp3 = true,
+                OfferMccp4 = true,
+                AcceptMccp4 = true,
             };
             using TelnetServer server = new(0, serverOptions);
             server.Start();
@@ -47,6 +49,8 @@ namespace telnet_cs.Tests
                 new TelnetClientOptions
                 {
                     UseTls = true,
+                    OfferMccp4 = true,
+                    AcceptMccp4 = true,
                     TlsValidationCallback = (_, _, _, _) => true,
                 },
                 CancellationToken.None,
@@ -54,6 +58,9 @@ namespace telnet_cs.Tests
             using var session = await acceptTask;
 
             session.IsTls.Should().BeTrue();
+            // Changing the options after connection cannot remove TLS from the transport.
+            client.Settings.UseTls = false;
+            await client.OfferMccp4Async();
 
             await session.SendOpeningPresetAsync(CancellationToken.None);
             var sw = System.Diagnostics.Stopwatch.StartNew();
@@ -69,6 +76,8 @@ namespace telnet_cs.Tests
             session.Negotiation.IsEnabledByUs((int)Options.Mccp3).Should().BeFalse();
             client.Negotiation.IsEnabledByPeer((int)Options.Mccp2).Should().BeFalse();
             client.Negotiation.IsEnabledByPeer((int)Options.Mccp3).Should().BeFalse();
+            session.Negotiation[(int)Options.Mccp4].Should().Be((NegotiationState.SideState.No, NegotiationState.SideState.No));
+            client.Negotiation[(int)Options.Mccp4].Should().Be((NegotiationState.SideState.No, NegotiationState.SideState.No));
 
             // ... while text flows fine inside the TLS record layer.
             await session.WriteAsync("secure-down", CancellationToken.None);

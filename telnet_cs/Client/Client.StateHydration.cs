@@ -85,9 +85,10 @@ public partial class Client
         handler.SendLocation = Settings.SendLocation;
         handler.CharsetOffers = [.. Settings.CharsetOffers];
         handler.EnableMccp = Settings.EnableMccp;
+        handler.OfferMccp4OnWill = CanOfferMccp4;
         // MCCP is refused over TLS (CRIME/BREACH); agreement is
         // session-lived across per-read handlers (see ServerSession).
-        handler.IsTlsActive = Settings.UseTls;
+        handler.IsTlsActive = IsTlsConnection;
         handler.Mccp2Active = mccp2Agreed;
         handler.Mccp3Active = mccp3Agreed;
         handler.MccpStream = mccpStream;
@@ -135,6 +136,10 @@ public partial class Client
     private MccpWriteFilter? mccp3Filter;
     private readonly Lock mccp3Gate = new();
 
+    private bool IsTlsConnection => Settings.UseTls || ByteStream is TcpByteStream { IsTls: true };
+
+    private bool CanOfferMccp4 => Settings.OfferMccp4 && !IsTlsConnection;
+
     /// <inheritdoc/>
     protected override IByteStream WriteStream => SelectWriteStream();
 
@@ -142,7 +147,8 @@ public partial class Client
     {
         lock (mccp3Gate)
         {
-            return mccp3Filter ?? ByteStream;
+            return mccp3Filter ?? SelectCompressionStream(CanOfferMccp4,
+                    Settings.AcceptMccp4 && !IsTlsConnection, Settings.EnableMccp4Zstd);
         }
     }
 

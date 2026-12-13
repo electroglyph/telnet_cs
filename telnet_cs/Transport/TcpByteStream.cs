@@ -74,6 +74,8 @@ public class TcpByteStream : IByteStream
     /// </summary>
     public Encoding? TextEncoding { get; set; }
 
+    internal bool IsTls => socket is TlsSocket;
+
     /// <summary>
     /// Gets the amount of data that has been received from the network and is available to be read.
     /// </summary>

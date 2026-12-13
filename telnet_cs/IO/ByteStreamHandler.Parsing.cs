@@ -22,7 +22,8 @@ public partial class ByteStreamHandler
 
         // Keep parsing controls during Synch, including fragmented commands.
         // Only application data is suppressed until the in-band Data Mark.
-        if (!InSynchDiscard && byteStream is TcpByteStream tcpStream && tcpStream.TryConsumeUrgentSignal() is not null)
+        if (!InSynchDiscard && TransportStream is TcpByteStream tcpStream &&
+            tcpStream.TryConsumeUrgentSignal() is not null)
         {
             EnterSynchDiscard();
         }
@@ -579,7 +580,7 @@ public partial class ByteStreamHandler
                 return;
             }
 
-            if (payload.Count < MaxSubnegotiationBytes)
+            if (payload.Count < (inputOption == Mccp4Protocol.Option ? Mccp4Protocol.MaxListBytes + 1 : MaxSubnegotiationBytes))
             {
                 payload.Add(value);
             }
@@ -601,6 +602,13 @@ public partial class ByteStreamHandler
         if (overCap)
         {
             StormGuard?.NoteFrame();
+            if (inputOption == Mccp4Protocol.Option && byteStream is Mccp4Stream stream &&
+                Mccp4Protocol.Pending(Negotiation, inputOption))
+            {
+                stream.AbortInput();
+                throw new InvalidDataException("MCCP4 subnegotiation exceeds the encoding list limit.");
+            }
+
             return;
         }
 
@@ -631,6 +639,9 @@ public partial class ByteStreamHandler
 
         switch (inputOption)
         {
+            case Mccp4Protocol.Option:
+                await HandleMccp4Async(payload).ConfigureAwait(false);
+                return;
             case (int)Options.LineMode:
                 // LINEMODE payloads start with their own subcommand (MODE /
                 // FORWARDMASK / SLC), not SEND, so they bypass the SEND gate below.

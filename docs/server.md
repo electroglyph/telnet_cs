@@ -1,6 +1,6 @@
 # Server usage guide
 
-Last verified: 2026-09-18 (suite 1745/1745 green).
+This guide covers telnet_cs 0.22.0.
 
 The server lives in the `telnet_cs.Server` namespace. `TelnetServer` owns
 only the listen socket; each accepted connection is a `ServerSession`
@@ -117,6 +117,13 @@ second report; `WONT`/timeout still need the advance gate; ECHO needs
 peer `WILL`) — and ECHO is suppressed entirely for MUD clients so
 password-mode rendering doesn't break.
 
+For [MCCP4](mccp4.md) (option 88), set `OfferMccp4` to offer compression of server
+output in the advanced preset. Set `AcceptMccp4` to accept compressed
+client input. Both default off. Set `EnableMccp4Zstd = false` for deflate
+only. The server defers configured MCCP2/3 offers until MCCP4 negotiation
+fails and both directions are clear. All three protocols refuse compression
+over TLS.
+
 ## Reading and writing
 
 `ServerSession` reads mirror the client: `ReadAsync()` (100 ms slice,
@@ -167,11 +174,16 @@ behavior and new limits only close or refuse, never alter framing:
 | `MaxEnvironVars` / `MaxEnvironValueChars` / `MaxEnvironKeyChars` | 128 / 4096 / 256 (0 = unlimited) | live, per frame | extras dropped, first-N-wins; `environ-cap:` log (rate-limited) |
 | `MaxTtypeChars` | 256 (0 = unlimited) | live, per frame | overlong TTYPE answer dropped; `environ-cap:` log |
 | `MaxMudListItems` / `MaxMudListBytes` / `MaxMudKeys` | 128 / 256 KiB / 128 (0 = unlimited) | live, per frame | over-cap MSDP/GMCP ignored pre-decode, lists trimmed oldest-first; `mud-cap:` log |
-| `MaxDecompressedBytes` | 256 KiB (0 = unlimited) | live, per inflate | MCCP stream failed; `mccp-output-cap:` log |
-| `MaxDecompressionRatio` | 100 (0 = unlimited) | live, per inflate | fails past the 64 KiB out / 1 KiB in floors |
-| `MaxCompressedBytes` | 8 MiB (0 = unlimited) | live, per feed | MCCP stream failed |
+| `MaxDecompressedBytes` | 256 KiB (0 = unlimited) | live, per inflate | MCCP2/3 stops and logs `mccp-output-cap:`. MCCP4 closes the connection |
+| `MaxDecompressionRatio` | 100 (0 = unlimited) | live, per inflate | Excessive expansion stops MCCP2/3 or closes the MCCP4 connection |
+| `MaxCompressedBytes` | 8 MiB (0 = unlimited) | live, per feed | MCCP2/3 stops on excess retained input. MCCP4 closes on excess input since the last output |
 | `LoginAttemptDelay` | 1 s (zero disables) | live, per attempt | delay between auth attempts (cancellable) |
 | `DisconnectOnExhaustion` | false | live, per auth | close with `\r\nLogin failed.\r\n` when attempts exhaust |
+
+Ratio checks start at 64 KiB of output. MCCP2/3 also requires 1 KiB of input.
+For [MCCP4](mccp4.md#encodings-and-limits), the receiver also limits
+Zstandard windows to 8 MiB. Disabling a byte or ratio limit leaves the
+window limit in place.
 
 The negotiation storm guard is fixed at 100 inbound negotiation
 frames/second: past that, duplicate/refused replies are dropped
@@ -283,10 +295,10 @@ Each session carries a `Context` (`TelnetSessionContext`): `ConnectedAtUtc`,
 an optional `Typescript` writer that records inbound text chunks only (writes are never recorded), and a
 `Properties` bag for your own per-session state.
 
-`CharsReceived` counts bytes as received, before MCCP decompression.
-`CharsSent` counts Telnet bytes after IAC escaping and before MCCP compression,
-matching telnetlib3. The `stats` command and status log use these counters for
-`rx` and `tx`.
+`CharsReceived` counts bytes as received, before decompression.
+`CharsSent` counts Telnet bytes after IAC escaping and before compression.
+These rules apply to MCCP2, MCCP3 and MCCP4, including negotiation frames.
+The `stats` command and status log use these counters for `rx` and `tx`.
 
 Idle handling: `IdleTimeout` (default 300 s; `InfiniteTimeSpan` or `<= 0`
 disables) writes `\r\nTimeout.\r\n` and closes the session. Setting `Timeout`
@@ -301,7 +313,7 @@ only when counters changed.
 Set `ServerCertificate` for implicit TLS before the preset. With
 `TlsAutoDetect` set to a finite window plus a certificate, the server peeks
 at the first byte (`0x16` = handshake, else plaintext) instead of
-committing. MCCP is always refused over TLS.
+committing. The server refuses MCCP2, MCCP3 and MCCP4 over TLS.
 
 For rotation without restart, set `GetServerCertificate`: it is invoked on
 every TLS handshake and its return is used for that handshake, so swapping
@@ -367,7 +379,7 @@ own loop for anything real.
 
 ## References
 
-- [MUD protocol notes](mud-protocols/README.md) (`MSDP`, `MSSP`, `GMCP`,
-  `MCCP`, `MTTS`, `MXP`, `MSP`, `ZMP`, `ATCP`) and the [RFC texts](telnet-rfcs/)
-  are the wire ground truth; [divergences](divergences.md) logs intentional
-  deviations. The [fuzz harness](fuzz.md) exercises these paths.
+- The [MUD protocol index](mud-protocols/README.md) covers MSDP, MSSP,
+  GMCP, MCCP2, MCCP3, [MCCP4](mccp4.md), MTTS, MXP, MSP, ZMP and ATCP.
+- See the [Telnet RFCs](telnet-rfcs/), [differences from telnetlib3](divergences.md)
+  and [fuzz harness guide](fuzz.md).
