@@ -140,6 +140,27 @@ namespace telnet_cs.Tests
         }
 
         [Fact]
+        public void Feed_HighlyCompressibleZlibAcrossMultipleWindows_DeliversEntirePayload()
+        {
+            using MccpDecompressor decoder = new();
+            byte[] payload = new byte[256 * 1024];
+            foreach (byte value in ZlibCompress(payload))
+            {
+                decoder.Feed(value);
+            }
+
+            decoder.Failed.Should().BeFalse();
+            decoder.StreamEnded.Should().BeTrue();
+            List<byte> decoded = [with(capacity: payload.Length)];
+            while (decoder.TryTakeReady(out byte value))
+            {
+                decoded.Add(value);
+            }
+
+            Assert.Equal(payload, decoded);
+        }
+
+        [Fact]
         public void Feed_PartiallyDrainedOutput_CapsOnlyUnreadBytes()
         {
             using MccpDecompressor decoder = new() { MaxDecompressedBytes = 128 };
@@ -249,11 +270,13 @@ namespace telnet_cs.Tests
             sut.MccpStream.Should().BeNull();
         }
 
-        [Fact]
-        public async Task ReadAsync_InvalidMccp2HuffmanTree_RefusesCompression()
+        [Theory]
+        [InlineData("0D5AFB6DC73945FE")]
+        [InlineData("1C5D1870027101AC088C4892C4AD21F91F462B000D5657F00D68DD56C812EC14C9272185F26AD2A3")]
+        public async Task ReadAsync_InvalidMccp2HuffmanTree_RefusesCompression(string hex)
         {
             var (output, writes, handler) = await ReadOnceAsync(
-                h => h.EnableMccp = true, Mccp2Stream(Convert.FromHexString("0D5AFB6DC73945FE")));
+                h => h.EnableMccp = true, Mccp2Stream(Convert.FromHexString(hex)));
 
             output.Should().BeEmpty();
             writes.SelectMany(w => w).Should().Equal(Iac, Do, Mccp2, Iac, Dont, Mccp2);

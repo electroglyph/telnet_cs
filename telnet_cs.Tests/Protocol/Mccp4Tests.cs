@@ -121,6 +121,7 @@ public class Mccp4Tests
     [InlineData("gzip", "00")]
     [InlineData("deflate", "00000000")]
     [InlineData("deflate", "789c0d5afb6dc73945fe")] // Invalid Huffman code lengths.
+    [InlineData("deflate", "789c1c5d1870027101ac088c4892c4ad21f91f462b000d5657f00d68dd56c812ec14c9272185f26ad2a3")]
     [InlineData("zstd", "28b52ffd0078000000")]
     [InlineData("deflate", "789ccb48cdc9c90700062c021541")]
     public async Task ReadAsync_InvalidMccp4Stream_ClosesConnection(string name, string hex)

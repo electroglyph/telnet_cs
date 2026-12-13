@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [0.22.5] - 2026-12-12
+
+### Fixed
+
+- Reject malformed MCCP DEFLATE streams that produce unbounded output and overflow the receive buffer.
+
 ## [0.22.4] - 2026-12-12
 
 ### Fixed

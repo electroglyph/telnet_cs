@@ -402,11 +402,24 @@ internal sealed class MccpDecompressor : IDisposable
         }
     }
 
-    internal static int Inflate(Inflater decoder, byte[] buffer)
+    internal static int Inflate(Inflater decoder, byte[] buffer, long startIn, long startOut)
     {
         try
         {
-            return decoder.Inflate(buffer);
+            int read = decoder.Inflate(buffer);
+            // A malformed Huffman tree can make SharpZipLib emit bytes
+            // indefinitely without consuming input. A DEFLATE match copies
+            // at most 258 bytes for at least two bits (length and distance).
+            // Allow a full output window plus a partial byte and match
+            // carried into this drain, even when configured caps are off.
+            const int maxBytesPerInputByte = 258 * 4;
+            long consumedBytes = decoder.TotalIn - startIn;
+            if (decoder.TotalOut - startOut > 32768 + (consumedBytes + 2) * maxBytesPerInputByte)
+            {
+                throw new SharpZipBaseException("Invalid DEFLATE expansion.");
+            }
+
+            return read;
         }
         catch (IndexOutOfRangeException ex)
         {
@@ -428,10 +441,12 @@ internal sealed class MccpDecompressor : IDisposable
             int length = (int)input.Length;
             decoder.SetInput(input.GetBuffer(), supplied, length - supplied);
             supplied = length;
+            long startIn = decoder.TotalIn;
+            long startOut = decoder.TotalOut;
             int read;
             do
             {
-                read = Inflate(decoder, scratch);
+                read = Inflate(decoder, scratch, startIn, startOut);
                 consumed = length - decoder.RemainingInput;
                 AppendOutput(scratch.AsSpan(0, read));
 
