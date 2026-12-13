@@ -58,7 +58,9 @@ public class TelnetServerOptions
     public bool RequestTerminalType { get; set; } = true;
 
     /// <summary>
-    /// Send TSPEED SEND after WILL TSPEED. Defaults to true.
+    /// Automatically request terminal speed after <c>WILL TSPEED</c>.
+    /// Defaults to <see langword="true"/>. An overlapping call to
+    /// <see cref="ServerSession.RequestTerminalSpeedAsync"/> shares this probe.
     /// Use RequestEnableAsync to initiate negotiation.
     /// </summary>
     public bool RequestTerminalSpeed { get; set; } = true;

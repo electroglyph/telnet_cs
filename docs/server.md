@@ -202,6 +202,13 @@ if (await session.WaitForOptionEnabledAsync(Options.TerminalSpeed, local: false,
 }
 ```
 
+If the automatic TSPEED probe is still pending, `RequestTerminalSpeedAsync`
+waits for its reply. If the method sends first, that request also serves
+as the automatic probe. Either way, the server sends only one `TSPEED SEND`
+while the two overlap. A second explicit call returns `null` while the
+first is waiting. To read a stored speed without sending anything, use
+`ClientTerminalSpeed`.
+
 | Request method | Passive property |
 | --- | --- |
 | `RequestTerminalTypesAsync` | `ClientTerminalTypes` and MTTS-aware `ClientEffectiveTerminalType` |

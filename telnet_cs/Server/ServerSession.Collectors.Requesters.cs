@@ -10,12 +10,16 @@ using telnet_cs.Transport;
 public partial class ServerSession
 {
     /// <summary>
-    /// Asks the peer for its terminal speed (RFC 1079: <c>SEND</c>, one
-    /// <c>IS</c>). Returns the verbatim validated <c>"&lt;tx&gt;,&lt;rx&gt;"</c>
-    /// shape, or null on timeout, on a malformed answer, or when a previous
-    /// request is still outstanding (single-active rule, like the reference
-    /// <c>request_tspeed</c> returning false while pending).
+    /// Requests the peer's terminal speed (RFC 1079). If the automatic
+    /// probe is pending, this call waits for its reply. If this call
+    /// sends first, it also satisfies the automatic probe.
     /// </summary>
+    /// <returns>
+    /// The normalized <c>"&lt;tx&gt;,&lt;rx&gt;"</c> pair, which may be a
+    /// stored answer, or <see langword="null"/> if the peer has not agreed
+    /// to TSPEED, another explicit call is waiting, the request times out,
+    /// or the reply is malformed.
+    /// </returns>
     /// <param name="timeout">The maximum time to wait for the answer.</param>
     /// <param name="cancellationToken">A token to cancel the wait.</param>
     public async Task<string?> RequestTerminalSpeedAsync(TimeSpan timeout, CancellationToken cancellationToken = default)
