@@ -61,7 +61,7 @@ internal sealed class Mccp4Decoder : IDisposable
             try
             {
                 inflater.SetInput(input);
-                available = inflater.Inflate(output);
+                available = MccpDecompressor.Inflate(inflater, output);
             }
             catch (SharpZipBaseException ex)
             {

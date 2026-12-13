@@ -250,6 +250,18 @@ namespace telnet_cs.Tests
         }
 
         [Fact]
+        public async Task ReadAsync_InvalidMccp2HuffmanTree_RefusesCompression()
+        {
+            var (output, writes, handler) = await ReadOnceAsync(
+                h => h.EnableMccp = true, Mccp2Stream(Convert.FromHexString("0D5AFB6DC73945FE")));
+
+            output.Should().BeEmpty();
+            writes.SelectMany(w => w).Should().Equal(Iac, Do, Mccp2, Iac, Dont, Mccp2);
+            handler.Mccp2Active.Should().BeFalse();
+            handler.MccpStream.Should().BeNull();
+        }
+
+        [Fact]
         public async Task InflatedIacEscape_Survives()
         {
             var (output, _, _) = await ReadOnceAsync(

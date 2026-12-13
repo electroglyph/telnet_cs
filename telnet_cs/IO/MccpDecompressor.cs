@@ -402,6 +402,20 @@ internal sealed class MccpDecompressor : IDisposable
         }
     }
 
+    internal static int Inflate(Inflater decoder, byte[] buffer)
+    {
+        try
+        {
+            return decoder.Inflate(buffer);
+        }
+        catch (IndexOutOfRangeException ex)
+        {
+            // SharpZipLib can index past its reversal table while building
+            // a Huffman tree from invalid code lengths.
+            throw new SharpZipBaseException("Invalid DEFLATE Huffman tree.", ex);
+        }
+    }
+
     private void PumpDeflate()
     {
         if (deflate is not { } decoder)
@@ -417,7 +431,7 @@ internal sealed class MccpDecompressor : IDisposable
             int read;
             do
             {
-                read = decoder.Inflate(scratch);
+                read = Inflate(decoder, scratch);
                 consumed = length - decoder.RemainingInput;
                 AppendOutput(scratch.AsSpan(0, read));
 
