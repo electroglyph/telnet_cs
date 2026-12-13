@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [0.22.3] - 2026-12-12
+
+### Fixed
+
+- Prevent concurrent TLS reads and writes during session startup from stranding the first request in a separate buffer.
+
 ## [0.22.2] - 2026-12-12
 
 ### Added

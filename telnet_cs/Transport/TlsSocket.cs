@@ -24,14 +24,15 @@ using System.Threading.Tasks;
 public sealed class TlsSocket : ISocket
 {
     private readonly TcpClient inner;
-    private readonly SslStream ssl;
-    private BufferedStream? bufferedStream;
+    private readonly BufferedStream bufferedStream;
     private bool disposed;
 
     private TlsSocket(TcpClient inner, SslStream ssl)
     {
         this.inner = inner;
-        this.ssl = ssl;
+        // The inbound pump and opening preset can race on first use.
+        // Available must always observe the same queue that ReadByte fills.
+        bufferedStream = new(ssl);
     }
 
     /// <summary>
@@ -122,7 +123,7 @@ public sealed class TlsSocket : ISocket
     /// read path's availability gate keeps reopening over TLS until the
     /// staged bytes drain.
     /// </remarks>
-    public int Available => inner.Available + (bufferedStream?.BufferedCount ?? 0);
+    public int Available => inner.Available + bufferedStream.BufferedCount;
 
     /// <inheritdoc/>
     public int ReceiveTimeout
@@ -153,12 +154,10 @@ public sealed class TlsSocket : ISocket
     }
 
     /// <summary>
-    /// Gets the encrypted stream. Cached once, mirroring
-    /// <see cref="TcpClient.GetStream"/>: a single <c>BufferedStream</c>
-    /// stages decrypted bytes in a visible queue (see its remarks).
+    /// Gets the encrypted stream shared by readers and writers.
     /// </summary>
     /// <returns>Stream socket connected to, over TLS.</returns>
-    public INetworkStream GetStream() => bufferedStream ??= new(ssl);
+    public INetworkStream GetStream() => bufferedStream;
 
     /// <summary>
     /// Sends a single byte with TCP urgent (out-of-band) semantics on the
@@ -199,16 +198,7 @@ public sealed class TlsSocket : ISocket
         }
 
         disposed = true;
-        if (bufferedStream is null)
-        {
-            ssl.Dispose();
-        }
-        else
-        {
-            bufferedStream.Dispose();
-            bufferedStream = null;
-        }
-
+        bufferedStream.Dispose();
         inner.Dispose();
     }
 
