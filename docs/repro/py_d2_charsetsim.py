@@ -1,11 +1,4 @@
-"""Fresh probe D2: simultaneous CHARSET REQUEST while ours is outstanding.
-
-Truth: answers ACCEPTED regardless of pending (no pending gate).
-Cs server role with CharsetRequestPending answers REJECTED (RFC 2066 S5).
-
-Wires the REAL client selection policy (TelnetClient.send_charset) into a
-bare writer so the REQUEST path executes reference code end to end.
-"""
+"""D2: Send the same crossing CHARSET request to both writer roles."""
 import asyncio
 import sys
 import os
@@ -22,12 +15,15 @@ CHARSET = telnetlib3.CHARSET
 
 
 async def main():
-    client = telnetlib3.TelnetClient(term='unknown')
-    w, t, _ = make_writer(server=False, client=True)
-    w.set_ext_send_callback(cmd=CHARSET, func=client.send_charset)
-    w.pending_option[SB + CHARSET] = True  # our own REQUEST outstanding
-    feed(w, IAC + SB + CHARSET + b'\x01' + b' ' + b'UTF-8 LATIN-1' + IAC + SE)
-    print('writes=', writes_hex(t))
+    request = IAC + SB + CHARSET + b'\x01 UTF-8 LATIN-1' + IAC + SE
+    for server in (True, False):
+        w, t, _ = make_writer(server=server, client=not server)
+        if not server:
+            client = telnetlib3.TelnetClient(term='unknown')
+            w.set_ext_send_callback(cmd=CHARSET, func=client.send_charset)
+        w.pending_option[SB + CHARSET] = True
+        feed(w, request)
+        print('server' if server else 'client', 'writes=', writes_hex(t))
 
 
 if __name__ == '__main__':

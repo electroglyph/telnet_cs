@@ -1,12 +1,9 @@
 ﻿namespace telnet_cs.Protocol;
 
 /// <summary>
-/// RFC 1079 terminal-speed payload handling. The wire/store path is
-/// verbatim: the sender's only duties are the <c>"&lt;tx&gt;,&lt;rx&gt;"</c>
-/// decimal shape (no leading zeros, no spaces), and the receiver stores
-/// what it got. Rounding to a standard rate (RFC 1079 section 5) is a
-/// receiver-local concern for padding decisions, so it lives in
-/// <see cref="RoundForPadding"/> and never touches the wire.
+/// RFC 1079 terminal-speed payload handling. Normalize transmit and receive
+/// rates as decimal strings. Only <see cref="RoundForPadding"/> rounds a
+/// rate for local padding decisions.
 /// </summary>
 internal static class TerminalSpeedProtocol
 {
@@ -17,11 +14,9 @@ internal static class TerminalSpeedProtocol
 ];
 
     /// <summary>
-    /// Validates a speed for the wire/store path without rounding: returns
-    /// the <c>"&lt;tx&gt;,&lt;rx&gt;"</c> shape (leading zeros stripped for
-    /// RFC 1079 §4 send compliance, values otherwise preserved), or null
-    /// when the shape is unusable (not exactly two comma-separated,
-    /// non-empty, all-ASCII-digit parts).
+    /// Trims the first two comma-separated fields and strips leading zeros.
+    /// Returns null if either field is missing, empty or contains non-ASCII
+    /// digits or other characters. Ignores any additional fields.
     /// </summary>
     internal static string? Validate(string? configured)
     {

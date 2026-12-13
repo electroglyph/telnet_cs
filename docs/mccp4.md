@@ -1,10 +1,9 @@
 # MCCP4 compression
 
-In telnet_cs 0.22.0, **MCCP4** is the client and server API name for
-Telnet option 88 (`0x58`) from [Asmodeus and RahjIII’s draft 05][draft]. This revision is a work
-in progress dated 7 September 2026 with a stated expiry of 8 November
-2026. Each peer can offer to compress its own output. The two directions
-can use different encodings and stop independently.
+Since 0.22.0 both roles support Telnet option 88 (`0x58`) as **MCCP4**.
+[Draft 05][draft] was last edited on 7 September 2026 and expired
+on 8 November 2026. It is an informational draft. Each direction can
+use a different encoding and stop independently.
 
 ## Configure both peers
 
@@ -13,22 +12,30 @@ compress server output and leave client commands plain, use these
 settings on the respective endpoints.
 
 ```csharp
+using telnet_cs.Client;
+using telnet_cs.Server;
+
 var serverOptions = new TelnetServerOptions { OfferMccp4 = true };
 var clientOptions = new TelnetClientOptions { AcceptMccp4 = true };
 ```
 
 For two-way compression, enable both `OfferMccp4` and `AcceptMccp4` on
 each side. Both default to false and are independent of `EnableMccp`.
-The server offers MCCP4 in its advanced preset unless it already made
-an explicit offer. A passive client waits
-for the server’s WILL before offering its own direction. With proactive
-negotiation enabled, `Client.ConnectAsync` can offer immediately.
-For a client created over an existing stream, set `client.Settings`
-before the first read. If you pass `(Commands.Will, Options.Mccp4)`
-to `Client.CreateAsync` with `skipProactiveNegotiation: false`, the client
-offers MCCP4 before any listed MCCP2 or MCCP3 options. It skips those
-legacy options while MCCP4 is outstanding. To initiate an offer explicitly, call
-`await client.OfferMccp4Async(token)` with `OfferMccp4` enabled.
+The [advanced server preset](server.md#negotiation-order) offers MCCP4
+once unless an explicit offer was already made.
+
+- **Client output only.** Enable `OfferMccp4` on the client and
+  `AcceptMccp4` on the server. After connecting, call
+  `await client.OfferMccp4Async(token)`. A passive client otherwise waits
+  for the server's WILL before offering its own direction.
+- **Proactive TCP client.** `Client.ConnectAsync` offers immediately if
+  `OfferMccp4` is true and the process-wide
+  `Client.SkipProactiveOptionNegotiation` is false (default true).
+- **Existing stream.** Set `client.Settings` before reading. To offer at
+  creation, pass `options: [(Commands.Will, Options.Mccp4)]` and
+  `skipProactiveNegotiation: false` to `Client.CreateAsync`.
+  MCCP4 takes priority over listed MCCP2/3 options, which are skipped
+  while it is pending.
 
 The receiver uses the current `AcceptMccp4` and `EnableMccp4Zstd` settings
 for each new offer. Once it advertises its encoding list, that list remains
@@ -56,7 +63,8 @@ WONT. The diagnostic `none` encoding is unsupported.
   is sufficient under draft §2.4.5. The receiver advertises bare names
   and rejects additional BEGIN parameters.
 - `deflate` uses zlib framing. Raw DEFLATE and gzip autodetection remain
-  specific to legacy MCCP. Each write flushes the active stream.
+  specific to the MCCP2 client decoder. MCCP3 requires zlib. Each write
+  flushes the active stream.
 - Encoding lists are limited to 4 KiB and 16 parameters per variant.
   The decoder buffers up to 128 KiB of output at a time. Server limits
   use `MaxDecompressedBytes` for queued output, `MaxCompressedBytes` for
@@ -69,9 +77,10 @@ WONT. The diagnostic `none` encoding is unsupported.
 
 ## Wire example
 
-The handshake identifies MCCP4 by option number 88 (hex `58`). Only the
-encoding names are sent as ASCII. This example shows a deflate-only
-receiver accepting compression in one direction.
+The handshake identifies MCCP4 by option number 88 (hex `58`).
+The protocol name never appears on the wire. Encoding names and
+parameters use ASCII. This example shows a deflate-only receiver
+accepting compression in one direction.
 
 | Sender | Message | Bytes |
 | --- | --- | --- |
@@ -84,7 +93,7 @@ The first byte after BEGIN’s `ff f0` belongs to the encoded stream.
 Telnet commands are encoded with the data. The receiver decompresses
 before parsing IAC. The sender finishes the codec before sending plain
 WONT (`ff fc 58`), even when shutdown was requested by DONT (`ff fe 58`).
-An unknown subcommand such as `03` receives `ff fa 58 fc 03 ff f0`.
+During negotiation an unknown subcommand such as `03` receives `ff fa 58 fc 03 ff f0`.
 
 The [protocol tests](../telnet_cs.Tests/Protocol/Mccp4Tests.cs) include
 independent Python zlib and Zstandard fixtures. The

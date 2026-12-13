@@ -1,121 +1,85 @@
 # Server usage guide
 
-This guide covers telnet_cs 0.22.0.
-
-The server lives in the `telnet_cs.Server` namespace. `TelnetServer` owns
-only the listen socket; each accepted connection is a `ServerSession`
-(which derives from `Client.TelnetSessionBase`, so the read/write/waiter API
-mirrors the client). Options are carried by `TelnetServerOptions`.
-I/O is async-only; construction, disposal, and a few inspectors are sync.
+`TelnetServer` accepts connections. Each `ServerSession` shares the
+[client read and negotiation APIs](client.md#reading-and-writing) and
+runs a background reader. These examples use telnet_cs 0.22.0.
 
 ## Starting and accepting
 
+This example serves one local connection. Port zero asks the OS to
+choose a free port. Read `server.Port` after `Start()`.
+
 ```csharp
+using System.Net;
+using telnet_cs.Protocol;
 using telnet_cs.Server;
 
 var options = new TelnetServerOptions
 {
+    ListenAddress = IPAddress.Loopback,
     Log = Console.WriteLine,
-    IdleTimeout = TimeSpan.FromMinutes(5),
+    HandshakeTimeout = TimeSpan.FromSeconds(30),
 };
 using var server = new TelnetServer(port: 2323, options);
-server.Start();   // port 0 = ephemeral; read back server.Port afterwards
-
-while (true)
-{
-    ServerSession session;
-    try
-    {
-        session = await server.AcceptSessionAsync(ct);
-    }
-    catch (InvalidOperationException ex)
-    {
-        // Over-capacity / filter reject (socket already disposed), or the
-        // listener was never started. Log and keep accepting.
-        Console.WriteLine(ex.Message);
-        continue;
-    }
-    catch (TimeoutException ex)
-    {
-        // TLS handshake or opening preset exceeded HandshakeTimeout
-        // (socket already disposed). Log and keep accepting.
-        Console.WriteLine(ex.Message);
-        continue;
-    }
-    _ = HandleAsync(session);   // AcceptSessionAsync already sent the opening preset
-}
-
-async Task HandleAsync(ServerSession session)
-{
-    using (session)
-    {
-        if (!await session.AuthenticateAsync(ValidateAsync, TimeSpan.FromSeconds(30)))
-            return;
-        await ServerShells.RunReplAsync(session, ct);
-    }
-}
-
-Task<bool> ValidateAsync(string user, string password) =>
-    Task.FromResult(user == "admin" && password == "secret");
+server.Start();
+using var session = await server.AcceptSessionAsync();
+await ServerShells.RunReplAsync(session);
 ```
 
-To split admission from negotiation (inspect the peer before the first
-preset byte), use `AcceptTcpAsync` + `NegotiateAsync` — the same steps
-`AcceptSessionAsync` runs, so the wire behavior is identical:
+Later snippets assume a cancellation token `ct` and an accepted `session`.
+The default listen address is `IPAddress.Any`. For multiple clients, loop
+over `AcceptSessionAsync(ct)`, track each handler task and dispose its
+session when the handler finishes. Capacity and filter failures close
+the rejected socket. Catch the [specific exceptions](#resource-limits)
+to keep accepting. An expired TLS or opening deadline throws `TimeoutException`.
+
+Use `AcceptFilter` to inspect the remote endpoint before TLS. To split
+acceptance from the opening Telnet preset, replace the accept call with
 
 ```csharp
-// Sessions carry no public endpoint: snapshot it in AcceptFilter (which
-// runs per accept, before any bytes) and correlate after the accept returns.
-server.Settings.AcceptFilter = endPoint => { lastEndpoint = endPoint; return new AcceptDecision(true); };
-var pending = await server.AcceptTcpAsync(ct);
+using var pending = await server.AcceptTcpAsync(ct);
+// Admission and any TLS handshake have finished.
 var session = await server.NegotiateAsync(pending, ct);
 ```
 
-`Stop()` stops the listener and the status timer, closes accepted
-sessions, and clears the bound port (`Start()` re-arms afterwards);
-`Dispose()` does all that, latches disposed (further `Start()` throws),
-and additionally completes the accept queue. `Settings` is kept by reference,
-so most scalar options are read live (per read/accept), but a few are
-snapshotted per session — the table below marks which is which. Mutating
-`Settings` after `Start()` is supported; only the snapshotted rows apply
-to subsequently accepted sessions.
+Call `NegotiateAsync` once on the same server. The pending session and
+the returned session are the same object. The handshake clock keeps running.
 
-`WaitForClientAsync` returns accept notifications in FIFO order. Unread
-notifications survive `Stop()` and a subsequent `Start()`, so a notification
-can refer to a closed session. Check `IsConnected` before using the session.
+`Stop()` closes active and pending sessions, stops the listener and status
+timer, and clears the port. `Start()` can restart the server. `Dispose()`
+also completes the notification queue and prevents restart.
 
-Shutdown includes sessions returned by `AcceptTcpAsync` that are still
-awaiting `NegotiateAsync`. If status timer setup fails during startup,
-the new listener stays stopped.
+`WaitForClientAsync` reads FIFO notifications for negotiated sessions.
+It does not accept sockets. Unread entries survive a restart, so check
+`IsConnected`. The queue holds 1,000 entries. A full queue drops the
+new notification and increments `QueueDroppedCount`.
 
-The opening preset is just `DO TTYPE` (when `RequestTerminalType`, on by
-default). It is sent by `AcceptSessionAsync` before it returns. To silence
-all server negotiation at once, set `DisableAllNegotiation`: the opening
-preset sends nothing, the advanced preset / TTYPE probe / deferred
-ECHO+NEW-ENVIRON below are suppressed regardless of per-flag values, and
-inbound peer negotiation is silently ignored (no answers, no errors).
-Per-feature flags stay for progressive enablement.
+## Negotiation order
 
-Everything else follows in the advanced preset once negotiation advances
-(any option enabled on either side; a peer that refuses everything gets
-nothing further; fires at most once). Flags on `TelnetServerOptions` default
-to requesting TTYPE, TSPEED (never sent unsolicited — request explicitly),
-NAWS, old ENVIRON (never sent unsolicited — request explicitly), new ENVIRON
-(deferred, never in the opening preset), and CHARSET, and offering ECHO/SGA/Binary; XDisplay,
-Linemode, SendLocation, and MCCP offers (`OfferMccp2`/`OfferMccp3`) default
-off, while passive MCCP accept (`EnableMccp`) defaults on. Once negotiation
-advances, the server sends `WILL SGA`, `WILL BINARY`, `DO NAWS`, `DO CHARSET`
-— each gated by its own flag — plus `DO LINEMODE`
-only if requested and `WILL MCCP2/3` only if offered and not over TLS.
-TSPEED auto-probes after the peer `WILL`s it, but explicit
-`RequestTerminalSpeedAsync` sends unconditionally; old ENVIRON is never
-requested unsolicited. `WILL ECHO` and `DO NewEnviron` are deferred until
-after TTYPE answers (or suppressed entirely by `DisableAllNegotiation`; an
-`"ANSI"` first answer defers NEW_ENVIRON past the
-second report; `WONT`/timeout still need the advance gate; ECHO needs
-`OfferEcho`, NewEnviron needs `RequestNewEnvironment` plus no volunteered
-peer `WILL`) — and ECHO is suppressed entirely for MUD clients so
-password-mode rendering doesn't break.
+1. **Opening.** `AcceptSessionAsync` sends only `DO TTYPE` by default.
+   Disabling `RequestTerminalType` leaves the opening silent.
+2. **Advanced.** Once either side enables an option, the server runs this
+   preset once. Defaults are `WILL SGA`, `WILL BINARY`, `DO NAWS` and
+   `DO CHARSET`. Enabling `RequestLinemode` replaces the SGA offer with
+   `DO LINEMODE` and suppresses automatic ECHO.
+3. **Deferred.** TTYPE answers normally release `WILL ECHO` and
+   `DO NEW-ENVIRON`. A first answer of `ANSI` delays NEW-ENVIRON until
+   the next report. The server skips automatic ECHO for detected MUD
+   clients and skips DO when NEW-ENVIRON is already enabled. A TTYPE
+   refusal or timeout still requires negotiation to advance.
+
+`RequestTerminalSpeed` defaults on and `RequestXDisplay` defaults off.
+Each enables an automatic SEND after the peer's WILL. To initiate TSPEED,
+request the option first (see [Querying the client](#querying-the-client)).
+`RequestEnvironment` and `RequestSendLocation` have no automatic effect.
+Negotiate `Options.OldEnvironment` before calling `RequestEnvironmentAsync`.
+`RequestSendLocationAsync` initiates its own negotiation.
+
+With `DisableAllNegotiation` enabled, the server skips the presets and
+ignores incoming option negotiations.
+
+`EnableMccp` defaults on. The server offers neither MCCP2 (server output)
+nor MCCP3 (client input) unless `OfferMccp2` or `OfferMccp3` is enabled.
 
 For [MCCP4](mccp4.md) (option 88), set `OfferMccp4` to offer compression of server
 output in the advanced preset. Set `AcceptMccp4` to accept compressed
@@ -126,107 +90,134 @@ over TLS.
 
 ## Reading and writing
 
-`ServerSession` reads mirror the client: `ReadAsync()` (100 ms slice,
-`""` on timeout/cancel/EOF), `TerminatedReadAsync` overloads (string,
-regex, multi-terminator), and the `WaitForNegotiationAsync` /
-`WaitForOptionEnabledAsync` waiters. Writes:
+`ReadAsync()` waits up to 100 ms. An empty string can indicate timeout,
+cancellation or EOF. `TerminatedReadAsync` accepts strings, regular
+expressions or multiple terminators. See the [client guide](client.md#reading-and-writing)
+for deadline, length and cancellation behavior.
 
 ```csharp
-await session.WriteLineAsync("Welcome");        // + "\r\n" (RFC 854)
-await session.WriteAsync(rawBytes);             // byte[] gets IAC doubling
-await session.SendGaAsync();    // sends nothing, returns false while SGA agreed; SendCommand(GoAhead) is suppressed while our WILL Suppress-GA holds (never IAC NOP)
+await session.WriteLineAsync("Welcome"); // Appends CRLF
+await session.WriteAsync(rawBytes);      // Doubles literal IAC bytes
+await session.SendGaAsync();             // Returns false when local SGA suppresses GA
 ```
+
+Server text defaults to UTF-8. Set `TextEncoding` to null for Latin-1.
+An agreed CHARSET overrides the session encoding.
 
 Set `TelnetServerOptions.AnswerAreYouThere` to reply to inbound `IAC AYT`
 with the printable line `[yes]\r\n`. It defaults to off.
 
-`AuthenticateAsync` prompts with `LoginUserPrompt`/`LoginPasswordPrompt` and
-retries up to `MaxLoginAttempts`. Neither credential line is echoed: the read
-path never replays inbound bytes (agreed ECHO is negotiation state only), so
-password secrecy is structural and the username line stays silent too — a
-session that wants remote echo writes the input bytes back itself. It returns `false` on exhausted attempts or a
-timed-out credential line — the session stays open unless
-`DisconnectOnExhaustion` is set (writes `\r\nLogin failed.\r\n`, then
-closes; default `false`). Between attempts it waits `LoginAttemptDelay`
-(default 1 s; zero disables) so online guessing is throttled, and each
-failed attempt is logged as `auth-exhausted: <endpoint> attempt <n> <reason>`
-(`bad-credentials` / `timeout` / `exhausted`; never the secrets).
-The background pump stands down for the whole exchange, so typed input is
-never double-consumed. A credential buffer past `MaxTerminatedReadChars`
-(64 KiB default, `0` disables) throws `InvalidOperationException` and cancel
-throws `OperationCanceledException` instead of returning `false`.
+## Authentication
+
+Pass a validator returning `Task<bool>`. The timeout applies separately
+to each credential line. Use TLS for credentials.
+
+```csharp
+if (!await session.AuthenticateAsync(ValidateAsync, TimeSpan.FromSeconds(30), ct))
+    return;
+await ServerShells.RunReplAsync(session, ct);
+```
+
+`LoginUserPrompt` and `LoginPasswordPrompt` default to `"login: "` and
+`"Password: "`. The session never automatically echoes input. The client
+can still echo locally. See [manual echo control](#game-driven-echo-and-status-reports).
+An enabled `Context.Typescript` can record sensitive inbound text.
+
+Invalid credentials retry up to `MaxLoginAttempts` (three attempts total).
+A timed-out line ends authentication without retrying.
+Both timeout and exhaustion return false. `DisconnectOnExhaustion`
+also sends `\r\nLogin failed.\r\n` and closes in either case.
+Cancellation throws `OperationCanceledException` and an overlong line
+throws `InvalidOperationException`. The background reader pauses during login.
 
 ## Resource limits
 
-Unauthenticated input is bounded; defaults preserve existing wire
-behavior and new limits only close or refuse, never alter framing:
+The server retains the options object. Live settings can affect existing
+sessions. Snapshot settings apply to new accepts or sessions. Zero disables
+the numeric caps below.
 
 | Option | Default | Snapshot / live | Effect on breach |
 |---|---|---|---|
-| `MaxConcurrentSessions` | 256 (0 = unlimited) | live, per accept | TCP close before any TLS handshake or preset bytes; throws `SessionCapacityException`; `RejectedCapacityCount++`, `over-capacity` log |
-| `MaxConnectionsPerIp` | 16 (0 = unlimited) | live, per accept | TCP close before any TLS handshake or preset bytes; throws `PerIpCapacityException`; `RejectedPerIpCount++` |
-| `AcceptFilter` | null (allow all) | live, per accept | TCP close before any TLS handshake or preset bytes; throws `ConnectionRefusedByFilterException` (a throwing filter refuses with reason `filter-threw`, inner preserved); the refuse reason travels in the `over-capacity: filter-reject endpoint=…` log line and the exception (empty normalizes to `filter-reject`); `RejectedFilterCount++` |
-| `HandshakeTimeout` | 10 s (Infinite/`<= 0` disables) | snapshot per accept | `\r\nHandshake timeout.\r\n`, then close; `handshake-timeout` log |
-| `IdleTimeout` | 300 s (Infinite/`<= 0` disables) | snapshot per session | `\r\nTimeout.\r\n`, then close |
-| `MaxBufferedTextChars` | 65536 (0 = unlimited) | live, per read | close; `buffer-cap:` log (pump + pending text combined) plus the `OnBufferCap` hook with the same values, at most once per accumulation |
-| `OnBufferCap` | null (log only) | live, per fire | informational `BufferCapEvent` (`EndPoint`, `Buffered`, `Cap`) alongside the `buffer-cap:` log; exceptions swallowed to `Debug`; must not call back into the session |
-| `MaxReplLineLength` | 4096 (0 = unlimited) | live, per line | `\r\nLine too long.\r\n`, then close; `buffer-cap:` log |
-| `MaxEnvironVars` / `MaxEnvironValueChars` / `MaxEnvironKeyChars` | 128 / 4096 / 256 (0 = unlimited) | live, per frame | extras dropped, first-N-wins; `environ-cap:` log (rate-limited) |
-| `MaxTtypeChars` | 256 (0 = unlimited) | live, per frame | overlong TTYPE answer dropped; `environ-cap:` log |
-| `MaxMudListItems` / `MaxMudListBytes` / `MaxMudKeys` | 128 / 256 KiB / 128 (0 = unlimited) | live, per frame | over-cap MSDP/GMCP ignored pre-decode, lists trimmed oldest-first; `mud-cap:` log |
-| `MaxDecompressedBytes` | 256 KiB (0 = unlimited) | live, per inflate | MCCP2/3 stops and logs `mccp-output-cap:`. MCCP4 closes the connection |
-| `MaxDecompressionRatio` | 100 (0 = unlimited) | live, per inflate | Excessive expansion stops MCCP2/3 or closes the MCCP4 connection |
-| `MaxCompressedBytes` | 8 MiB (0 = unlimited) | live, per feed | MCCP2/3 stops on excess retained input. MCCP4 closes on excess input since the last output |
-| `LoginAttemptDelay` | 1 s (zero disables) | live, per attempt | delay between auth attempts (cancellable) |
-| `DisconnectOnExhaustion` | false | live, per auth | close with `\r\nLogin failed.\r\n` when attempts exhaust |
+| `MaxConcurrentSessions` | 256 | per accept | `SessionCapacityException`, `RejectedCapacityCount` |
+| `MaxConnectionsPerIp` | 16 | per accept | `PerIpCapacityException`, `RejectedPerIpCount` |
+| `AcceptFilter` | null | per accept | `ConnectionRefusedByFilterException`, `RejectedFilterCount`. A throwing filter preserves the inner exception and reports `filter-threw` |
+| `HandshakeTimeout` | 10 s | snapshot per accept | Close on expiry. An established session attempts to send `\r\nHandshake timeout.\r\n` |
+| `IdleTimeout` | 300 s | snapshot per session | Send `\r\nTimeout.\r\n` and close |
+| `MaxBufferedTextChars` | 65,536 | per read | Close when background and pending text together exceed the cap |
+| `OnBufferCap` | null | per event | Receive `BufferCapEvent` with endpoint, buffered count and cap. Avoid calling back into the session |
+| `MaxTerminatedReadChars` | 65,536 | per read | Throw `InvalidOperationException`. Includes credential reads |
+| `MaxReplLineLength` | 4,096 | per line | Send `\r\nLine too long.\r\n` and close |
+| `MaxEnvironVars` / `MaxEnvironValueChars` / `MaxEnvironKeyChars` | 128 / 4,096 / 256 | per frame | Drop excess variables and oversize entries. The value cap also bounds individual MUD values |
+| `MaxTtypeChars` | 256 | per frame | Drop overlong TTYPE answers |
+| `MaxMudListItems` / `MaxMudListBytes` | 128 / 256 KiB | per frame | Evict oldest list entries. Skip oversized MSDP, MSSP and GMCP bodies before decoding |
+| `MaxMudKeys` | 128 | per frame | Limit MSSP variables and ZMP commands and arguments |
+| `MaxDecompressedBytes` | 256 KiB | live | Limit queued decompressed output |
+| `MaxDecompressionRatio` | 100 | live | Limit expansion |
+| `MaxCompressedBytes` | 8 MiB | live | Limit retained MCCP2/3 input or MCCP4 input since the last output |
+| `LoginAttemptDelay` | 1 s | per failure | Delay after bad credentials, timeout and exhaustion |
+| `DisconnectOnExhaustion` | false | per failure | Close after exhaustion or a timed-out credential line |
 
+`HandshakeTimeout` starts at TCP acceptance and includes TLS and the preset.
+It remains in force until the first decoded text or successful authentication.
+Negotiation traffic alone cannot satisfy it. Allow time for the first
+keystroke even when the login timeout is longer. Nonpositive handshake
+and idle timeouts disable their timers.
+
+Exceeding a compression limit stops MCCP2/3 or closes the MCCP4 connection.
 Ratio checks start at 64 KiB of output. MCCP2/3 also requires 1 KiB of input.
 For [MCCP4](mccp4.md#encodings-and-limits), the receiver also limits
 Zstandard windows to 8 MiB. Disabling a byte or ratio limit leaves the
 window limit in place.
 
-The negotiation storm guard is fixed at 100 inbound negotiation
-frames/second: past that, duplicate/refused replies are dropped
-(`storm-guard:` log) while agreements and TTYPE replies are never
-suppressed. The `WaitForClientAsync` queue is bounded (1000,
-`DropWrite`); overflows count in `QueueDroppedCount`.
+Above 100 inbound negotiation frames per second, the storm guard can
+suppress refusals and duplicate replies. Agreements and TTYPE replies
+remain enabled.
 
 ### Stable log codes
 
-The following `Settings.Log` prefixes are the stable observability
-contract: `over-capacity:`, `handshake-timeout:`, `buffer-cap:`,
-`storm-guard:`, `auth-exhausted:`, `environ-cap:`, `mud-cap:`,
-`mccp-output-cap:`. Downstream log parsing may key on these prefixes;
-their `key=value` hyphen-space shape stays byte-stable.
-`StatusInterval` (default 20 s, null or `<= 0` disables, needs `Log` or it
-stays silent) logs per-session `rx/tx/idle/tls` lines only when counters
-changed, plus aggregate `sessions=` / `rejected` counts. Volume caveat:
-the status aggregate logs *every* tick while per-session detail lines fire
-on change only; idle logged sessions also emit per-pass `Timeout exceeded`
-+ pump/frame chatter, so volume assertions tolerate chatter and only pin
-the aggregate line.
+`Settings.Log` uses the prefixes `over-capacity:`, `handshake-timeout:`,
+`buffer-cap:`, `storm-guard:`, `auth-exhausted:`, `environ-cap:`,
+`mud-cap:` and `mccp-output-cap:`. Authentication logs include endpoint,
+attempt and reason (bad credentials, timeout or exhaustion).
+
+Set `StatusInterval` before starting the listener. With a logger, each
+tick reports aggregate session and rejection counts. Per-session
+`rx/tx/idle/tls` details appear when counters change. The default is
+20 seconds. Null or a nonpositive interval disables reporting.
 
 ## Querying the client
 
-Request methods actively poll the peer; passive properties reflect whatever
-has arrived so far:
+Read passive properties without sending data. Use request methods
+sequentially on a session. Some require prior option agreement or
+can return a stored answer. TTYPE, TSPEED, X-DISPLAY and both ENVIRON
+requests require the peer's WILL. CHARSET can be active in either direction.
 
 ```csharp
-IReadOnlyList<string> types = await session.RequestTerminalTypesAsync(TimeSpan.FromSeconds(5));
-string? speed = await session.RequestTerminalSpeedAsync(TimeSpan.FromSeconds(5));
-IReadOnlyDictionary<string, string> env = await session.RequestEnvironmentAsync(TimeSpan.FromSeconds(5));
-IReadOnlyDictionary<string, string> newEnv = await session.RequestNewEnvironmentAsync(TimeSpan.FromSeconds(5));
-string? charset = await session.RequestCharsetAsync(TimeSpan.FromSeconds(5));
-string? location = await session.RequestSendLocationAsync(TimeSpan.FromSeconds(5));
-string? xdisplay = await session.RequestXDisplayAsync(TimeSpan.FromSeconds(5));
-
-// Passive views (no traffic):
-(session.ClientWindowSize is { } ws ? $"{ws.Width}x{ws.Height}" : "unknown");
-session.ClientEffectiveTerminalType;  // MTTS-aware pick from the TTYPE chain
-session.ClientNewEnvironment;         // RFC 1572 form, kept separate
-session.ClientEffectiveDisplay;       // last-arrived of XDisplay vs ENVIRON DISPLAY
-session.MsspData; session.ZmpData; session.AardwolfData; session.AtcpData; // MUD stores
+var timeout = TimeSpan.FromSeconds(5);
+await session.RequestEnableAsync(Options.TerminalSpeed, ct);
+if (await session.WaitForOptionEnabledAsync(Options.TerminalSpeed, local: false, timeout, ct))
+{
+    string? speed = await session.RequestTerminalSpeedAsync(timeout, ct);
+    Console.WriteLine(speed);
+}
 ```
+
+| Request method | Passive property |
+| --- | --- |
+| `RequestTerminalTypesAsync` | `ClientTerminalTypes` and MTTS-aware `ClientEffectiveTerminalType` |
+| `RequestTerminalSpeedAsync` | `ClientTerminalSpeed` |
+| `RequestEnvironmentAsync` / `RequestNewEnvironmentAsync` | `ClientEnvironment` / `ClientNewEnvironment` |
+| `RequestCharsetAsync` | `ClientCharset` |
+| `RequestSendLocationAsync` | `ClientLocation` |
+| `RequestXDisplayAsync` | `ClientXDisplay` |
+
+`ClientWindowSize` holds the latest NAWS dimensions. `ClientEffectiveDisplay`
+uses the latest X-DISPLAY or ENVIRON DISPLAY. Passive MUD stores include
+`MsspData`, `ZmpData`, `AardwolfData` and `AtcpData`.
+
+For named ENVIRON requests, pass the encoded SEND entries as `types`.
+Each starts with VAR or USERVAR and can include an escaped name.
+Long requests split between entries. A single oversized entry is rejected.
 
 ### Server GMCP
 
@@ -235,17 +226,18 @@ The event runs synchronously on the read path. Queue lengthy work elsewhere.
 
 ```csharp
 session.GmcpReceived += (package, data) => Console.WriteLine($"{package} {data}");
-await session.OfferGmcpAsync(cancellationToken);
+await session.OfferGmcpAsync(ct);
 ```
 
 The offer sends WILL GMCP and returns without waiting for agreement.
+`session.GmcpEnabled` reports the current state.
 Once the client replies DO GMCP, send an unframed UTF-8 body. GMCP JSON
 uses UTF-8 independently of the negotiated terminal encoding.
 
 ```csharp
-if (session.GmcpEnabled)
+if (await session.WaitForOptionEnabledAsync(Options.Gmcp, local: true, TimeSpan.FromSeconds(5), ct))
 {
-    await session.SendGmcpAsync("Room.Info {}"u8.ToArray(), cancellationToken);
+    await session.SendGmcpAsync("Room.Info {}"u8.ToArray(), ct);
 }
 ```
 
@@ -254,7 +246,7 @@ client withdraws agreement while the message waits to be sent.
 
 ### Linemode
 
-The server sends DO LINEMODE.
+Set `RequestLinemode = true` to send DO LINEMODE in the advanced preset.
 
 ```csharp
 await session.SendModeAsync(modeMask);
@@ -271,111 +263,75 @@ await session.SetEchoAsync(suppress: true);                 // WILL ECHO: we tak
 await session.WriteWithEchoAsync("Password: ", suppress: true);  // toggle + prompt in one atomic write
 ```
 
-`WriteWithEchoAsync` fuses the `IAC WILL|WONT ECHO` toggle ahead of the
-prompt in a single frame, so no other thread's broadcast can land between
-them (use it for masked password prompts). The first manual call stands
-down the deferred auto-ECHO offer for the session. Both are no-ops under
-`DisableAllNegotiation` (the prompt still goes out as plain data).
+`suppress: true` offers WILL ECHO to ask the client to stop local echo.
+Use `false` to withdraw it. `WriteWithEchoAsync` sends any required
+toggle and the prompt in one write. The first manual call suppresses
+future automatic ECHO offers. With `DisableAllNegotiation` the prompt
+still goes out without a toggle.
 
-`PeerStatusReport` holds the peer's last STATUS IS report (RFC 859) as a
-list of `StatusReportItem(Verb, Option, Data)` — verb pairs carry
-`Data: null`, SB blocks carry the bytes — or null when none arrived.
-Display only: reports never affect negotiation state.
-
-For named ENVIRON requests, pass an encoded SEND payload as `types`.
-Each entry starts with VAR or USERVAR and can include an escaped name.
-The requester splits long payloads between complete entries and rejects
-an entry that cannot fit in one frame.
+`PeerStatusReport` holds the last STATUS IS report or null. Each
+`StatusReportItem` contains a verb, option and optional subnegotiation
+bytes. Reports never change negotiation state.
 
 ## Sessions, context, and timeouts
 
-Each session carries a `Context` (`TelnetSessionContext`): `ConnectedAtUtc`,
-`LastActivityUtc`/`Idle` (any inbound wire, even IAC-only, stamps activity; transmits never do),
-`CharsReceived` and `CharsSent` (byte counts that include negotiation frames),
-an optional `Typescript` writer that records inbound text chunks only (writes are never recorded), and a
-`Properties` bag for your own per-session state.
+`session.Context` tracks `ConnectedAtUtc`, `LastActivityUtc` and `Idle`.
+Any inbound bytes count as activity, including negotiation. Writes do
+not reset the idle timer. Setting `session.Timeout` recalculates the
+deadline from the last activity. `IsIdleTimedOut` stays true once it fires.
 
-`CharsReceived` counts bytes as received, before decompression.
-`CharsSent` counts Telnet bytes after IAC escaping and before compression.
-These rules apply to MCCP2, MCCP3 and MCCP4, including negotiation frames.
-The `stats` command and status log use these counters for `rx` and `tx`.
-
-Idle handling: `IdleTimeout` (default 300 s; `InfiniteTimeSpan` or `<= 0`
-disables) writes `\r\nTimeout.\r\n` and closes the session. Setting `Timeout`
-overrides it per session and re-arms the timer (it never stamps activity, so the
-deadline stays `LastActivityUtc + Timeout`);
-`IsIdleTimedOut` latches after a fire. `StatusInterval` (default 20 s,
-null or `<= 0` disables, needs `Log` or it stays silent) logs per-session `rx/tx/idle/tls` lines
-only when counters changed.
+Despite their names, `CharsReceived` and `CharsSent` count bytes,
+including negotiation. Receive counts are taken before decompression.
+Send counts are taken after IAC escaping and before compression.
+The REPL and status logs show these as `rx` and `tx`. Use `Properties`
+for application state and `Typescript` for inbound text only.
 
 ## TLS
 
-Set `ServerCertificate` for implicit TLS before the preset. With
-`TlsAutoDetect` set to a finite window plus a certificate, the server peeks
-at the first byte (`0x16` = handshake, else plaintext) instead of
-committing. The server refuses MCCP2, MCCP3 and MCCP4 over TLS.
+Set `ServerCertificate` for implicit TLS before the opening preset.
+A positive `TlsAutoDetect` window permits plaintext on the same port.
+A first byte of `0x16` selects TLS. Other bytes or a sniff timeout select
+plaintext. Leave auto-detection disabled when TLS is required. TLS
+sessions refuse MCCP2, MCCP3 and MCCP4.
 
-For rotation without restart, set `GetServerCertificate`: it is invoked on
-every TLS handshake and its return is used for that handshake, so swapping
-the certificate it returns rotates the next handshake with no restart. A
-null return falls back to `ServerCertificate` (rotation by mutating
-`ServerCertificate` keeps working); a throwing callback fails that
-handshake like any failed handshake. The callback must be thread-safe —
-concurrent accepts invoke it concurrently.
+For rotation, `GetServerCertificate` runs once per TLS handshake and
+must support concurrent calls. A null result falls back to
+`ServerCertificate`. If neither supplies a certificate, the server
+can proceed in plaintext. A thrown exception fails that handshake.
 
 ## Testing without sockets
 
-`telnet_cs.Transport.InMemoryPipe.Create()` returns two linked
-`IByteStream` ends with real blocking semantics and no sockets or ports:
-bytes written on one end arrive on the other, and `Close` propagates
-end-of-stream to the peer. Drive a `ServerSession` on one end and a
-`Client` on the other to pin negotiation, reads, and writes
-hermetically:
+`InMemoryPipe.Create()` links two byte streams. Closing one signals EOF
+to the other. Use loopback sockets to test TCP acceptance, TLS, urgent
+data and per-IP accounting.
 
 ```csharp
+using telnet_cs.Client;
+using telnet_cs.Server;
+using telnet_cs.Transport;
+
+var ct = CancellationToken.None;
 var (clientStream, serverStream) = InMemoryPipe.Create();
 using var session = new ServerSession(serverStream, new TelnetServerOptions(), ct);
 using var client = await Client.CreateAsync(clientStream, TimeSpan.FromSeconds(5), ct);
+await session.SendOpeningPresetAsync(ct);
+await client.ReadAsync(); // Process the server's initial request.
 ```
-
-Reserve loopback for what memory cannot prove: the TCP accept lifecycle,
-the TLS handshake, urgent data, and per-IP accounting. `DuplexPipe` (in
-`telnet_cs.Transport`, internal) is the lower-level primitive —
-`InMemoryPipe` wraps the same idea for public use; prefer `InMemoryPipe`
-unless a test needs the raw `DuplexEnd` ends.
 
 ## The REPL shell
 
-`ServerShells.RunReplAsync(session, ct)` runs a small diagnostic shell:
-`Ready.` banner (`Ready (secure: TLS).` over TLS), `tel:sh> ` prompt, and
-`quit/help/version/negotiation/stats/environ/slc` commands (plus
-`no such command.` for anything else; `quit` also writes `Goodbye.`). Set `NeverSendGa = true` to skip the
-per-prompt Go-Ahead. It is a starting point, not a framework — write your
-own loop for anything real.
+`ServerShells.RunReplAsync(session, ct)` prints `Ready.` (or
+`Ready (secure: TLS).`), then prompts with `"tel:sh> "`. It supports
+`help`, `version`, `negotiation`, `stats`, `environ`, `slc` and `quit`.
+Set `NeverSendGa = true` to skip Go-Ahead after prompts.
 
-## Gotchas
+## Background reads
 
-- The background pump answers negotiation and buffers text even when the
-  caller never reads: 50 ms wire slices once quiet past 50 ms (20 ms
-  recheck while standing down; first pass exempt so connect-time bytes are
-  answered immediately), 20/100/500 ms idle backoff, under the same
-  `ReadRateLimit` as reads. It stands down during active reads and for the
-  whole `AuthenticateAsync` exchange. Pump-buffered text merges into the
-  next `ReadAsync` (never lost, never duplicated); a stashed pump wire
-  error rethrows only on an otherwise-empty `ReadAsync`. Only live wire
-  errors are stashed (`OperationCanceled` / `Socket` / `ObjectDisposed`
-  outcomes are never stashed); dead-peer/disposed outcomes never stash.
-- `Request*Async` collectors are not re-entrant: don't call them
-  concurrently on one session.
-- `SendSynchAsync` / `ReceiveUrgentAsync` need a real `TcpByteStream`.
-  Synch sends urgent DM followed by in-band `IAC DM` to end discard mode.
-- Plain `ReadAsync` never throws for no data (`""`); `TerminatedReadAsync`
-  throws `TimeoutException` on a missed deadline, `InvalidOperationException`
-  past `MaxTerminatedReadChars`, and `OperationCanceledException` on cancel (plus a
-  stashed pump wire error rethrows). `AuthenticateAsync` only fails closed
-  (`false`) on a timed-out line.
-- `TextEncoding` defaults to UTF-8; a negotiated CHARSET can
-  override the encoding for text reads and writes per session.
+The background reader answers negotiation and buffers text when the
+application is idle. It pauses during explicit reads and authentication.
+The next read drains buffered text before reading the wire. A saved
+wire error surfaces on an otherwise empty read. Cancellation and
+disposal do not leave a pending error.
 
 ## References
 

@@ -33,23 +33,20 @@ public class TelnetServerOptions
     public bool DisableAllNegotiation { get; set; }
 
     /// <summary>
-    /// Gets or sets whether sessions offer <c>WILL ECHO</c> (RFC 857) in the
-    /// opening preset. Agreement is negotiation state only: the read path
-    /// never replays inbound bytes, so a session that wants remote echo
-    /// writes the bytes back itself. Defaults to <c>true</c>.
+    /// Offer WILL ECHO after terminal identification. Defaults to true.
+    /// LINEMODE, detected MUD clients and manual echo control suppress the
+    /// automatic offer. The application supplies any echoed text.
     /// </summary>
     public bool OfferEcho { get; set; } = true;
 
     /// <summary>
-    /// Gets or sets whether sessions offer <c>WILL SuppressGoAhead</c>
-    /// (RFC 858) in the opening preset. Defaults to <c>true</c>.
+    /// Offer WILL SGA in the advanced preset unless LINEMODE is requested.
+    /// Defaults to true.
     /// </summary>
     public bool OfferSuppressGoAhead { get; set; } = true;
 
     /// <summary>
-    /// Gets or sets whether sessions offer <c>WILL TransmitBinary</c>
-    /// (RFC 856) in the opening preset: the server may send 8-bit data.
-    /// Defaults to <c>true</c> (the reference advanced preset offers it).
+    /// Offer WILL BINARY in the advanced preset. Defaults to true.
     /// </summary>
     public bool OfferBinary { get; set; } = true;
 
@@ -61,62 +58,43 @@ public class TelnetServerOptions
     public bool RequestTerminalType { get; set; } = true;
 
     /// <summary>
-    /// Gets or sets whether sessions request terminal-speed reports
-    /// (<c>DO TerminalSpeed</c>, RFC 1079). Defaults to <c>true</c> but is
-    /// never sent unsolicited (the reference advanced preset has no
-    /// TSPEED): request explicitly via
-    /// <c>ServerSession.RequestTerminalSpeedAsync</c>.
+    /// Send TSPEED SEND after WILL TSPEED. Defaults to true.
+    /// Use RequestEnableAsync to initiate negotiation.
     /// </summary>
     public bool RequestTerminalSpeed { get; set; } = true;
 
     /// <summary>
-    /// Gets or sets whether sessions request window-size reports
-    /// (<c>DO WindowSize</c>, RFC 1073) in the opening preset. Defaults to
-    /// <c>true</c>.
+    /// Send DO NAWS in the advanced preset. Defaults to true.
     /// </summary>
     public bool RequestWindowSize { get; set; } = true;
 
     /// <summary>
-    /// Gets or sets whether sessions request environment reports
-    /// (<c>DO OldEnvironment</c>, RFC 1408). Defaults to <c>true</c> but is
-    /// never sent unsolicited (the reference advanced preset has no
-    /// OLD_ENVIRON): request explicitly via
-    /// <c>ServerSession.RequestEnvironmentAsync</c>.
+    /// Retained for compatibility. To request old ENVIRON, negotiate
+    /// OldEnvironment and call ServerSession.RequestEnvironmentAsync.
     /// </summary>
     public bool RequestEnvironment { get; set; } = true;
 
     /// <summary>
-    /// Gets or sets whether sessions request X display reports
-    /// (<c>DO XDisplay</c>, RFC 1096) in the opening preset. Defaults to
-    /// <c>false</c>: unlike the other requests, X display reporting stays
-    /// opt-in so default opening-preset bytes are unchanged.
+    /// Send X-DISPLAY-LOCATION SEND after WILL X-DISPLAY-LOCATION.
+    /// Defaults to false.
     /// </summary>
     public bool RequestXDisplay { get; set; }
 
     /// <summary>
-    /// Gets or sets whether sessions request linemode negotiation
-    /// (<c>DO LineMode</c>, RFC 1184). Defaults to <c>false</c> (char mode,
-    /// like the reference <c>line_mode=False</c>); never sent unsolicited
-    /// in any case — LINEMODE lives only in the dedicated LinemodeServer
-    /// path there. Request explicitly if a linemode session is wanted.
+    /// Send DO LINEMODE in the advanced preset and suppress automatic
+    /// SGA and ECHO offers. Defaults to false.
     /// </summary>
     public bool RequestLinemode { get; set; }
 
     /// <summary>
-    /// Gets or sets whether sessions request new-form environment reports
-    /// (<c>DO NewEnvironment</c>, RFC 1572) once the terminal type
-    /// resolves. Defaults to <c>true</c>: the deferred request goes out
-    /// after TTYPE (never in the opening preset), except against
-    /// Microsoft telnet (an <c>"ANSI"</c> first answer defers it past
-    /// the second report, which crashes on NEW_ENVIRON).
+    /// Request NEW-ENVIRON after terminal identification. A first answer
+    /// of ANSI defers the request until the next report. Defaults to true.
     /// </summary>
     public bool RequestNewEnvironment { get; set; } = true;
 
     /// <summary>
-    /// Gets or sets whether sessions request the peer location
-    /// (<c>DO SendLocation</c>, RFC 779). Defaults to <c>false</c>; never
-    /// sent unsolicited — request explicitly via
-    /// <c>ServerSession.RequestSendLocationAsync</c>.
+    /// Retained for compatibility. Call ServerSession.RequestSendLocationAsync
+    /// to request the peer location explicitly.
     /// </summary>
     public bool RequestSendLocation { get; set; }
 
@@ -129,13 +107,8 @@ public class TelnetServerOptions
     public bool RequestCharacterSet { get; set; } = true;
 
     /// <summary>
-    /// Gets or sets the character sets offered in CHARSET REQUESTs
-    /// (RFC 2066), in preference order. Defaults to the reference
-    /// executable offer list (US-ASCII last). Deliberately broader than
-    /// <see cref="TelnetClientOptions.CharsetOffers"/> (3 entries):
-    /// the server role must match whatever a peer requests — including
-    /// retro codepages — while the client role only needs to offer the
-    /// minimal portable set.
+    /// Names in outbound CHARSET requests, in preference order.
+    /// The default list starts with UTF-8 and ends with US-ASCII.
     /// </summary>
     public IList<string> CharsetOffers { get; set; } = ["UTF-8", "UTF-16", "LATIN1", "CP1252", "ISO-8859-15", "CP437", "SHIFT_JIS", "CP932", "BIG5", "CP950", "GBK", "GB2312", "CP936", "EUC-KR", "CP949", "US-ASCII"];
 
@@ -188,21 +161,21 @@ public class TelnetServerOptions
 
     /// <summary>
     /// Gets or sets the prompt sent before reading the login name in
-    /// <c>ServerSession.AuthenticateAsync</c> (S2). Defaults to
+    /// <c>ServerSession.AuthenticateAsync</c>. Defaults to
     /// <c>"login: "</c>.
     /// </summary>
     public string LoginUserPrompt { get; set; } = "login: ";
 
     /// <summary>
     /// Gets or sets the prompt sent before reading the password in
-    /// <c>ServerSession.AuthenticateAsync</c> (S2). Defaults to
+    /// <c>ServerSession.AuthenticateAsync</c>. Defaults to
     /// <c>"Password: "</c>.
     /// </summary>
     public string LoginPasswordPrompt { get; set; } = "Password: ";
 
     /// <summary>
     /// Gets or sets the maximum login attempts before
-    /// <c>ServerSession.AuthenticateAsync</c> (S2) gives up. Must be at
+    /// <c>ServerSession.AuthenticateAsync</c> gives up. Must be at
     /// least 1; defaults to 3.
     /// </summary>
     public int MaxLoginAttempts { get; set; } = 3;
@@ -234,10 +207,9 @@ public class TelnetServerOptions
     public Action<string>? Log { get; set; }
 
     /// <summary>
-    /// Server TLS certificate for implicit TLS (telnets-style). Null (the
-    /// default) keeps plaintext: every accepted session handshakes as the
-    /// TLS server before the opening preset only when this is set. The
-    /// caller loads the certificate (file, PEM, or store).
+    /// Certificate for implicit TLS. A non-null certificate returned by
+    /// <see cref="GetServerCertificate"/> takes precedence. If neither supplies
+    /// a certificate, the connection proceeds in plaintext.
     /// </summary>
     public X509Certificate2? ServerCertificate { get; set; }
 
@@ -359,19 +331,12 @@ public class TelnetServerOptions
     public Func<System.Net.EndPoint?, AcceptDecision>? AcceptFilter { get; set; }
 
     /// <summary>
-    /// Gets or sets the pre-auth handshake deadline: the clock starts at
-    /// accept-loop entry (bounding TLS sniff and handshake) and the
-    /// session construction snapshots the remaining deadline. Completes
-    /// on the first successful <c>AuthenticateAsync</c> or the first
-    /// inbound decoded text byte; negotiation-only frames neither satisfy
-    /// nor reset it. On fire a short bounded notice is best-effort
-    /// written, then the stream closes (same close shape as the idle
-    /// timeout) and <c>handshake-timeout:</c> is logged. Human think time
-    /// before the first keystroke can exceed this; anonymous REPL shells
-    /// rely on the first keystroke arriving in time. Defaults to 10
-    /// seconds; <c>Timeout.InfiniteTimeSpan</c> or any non-positive span
-    /// disables. Snapshotted per accept: later mutations affect
-    /// subsequently accepted sessions only.
+    /// Time from TCP acceptance to the first decoded text or successful
+    /// authentication. Includes TLS and the opening preset. Negotiation alone
+    /// does not reset the deadline. On expiry the server closes the connection
+    /// and logs <c>handshake-timeout:</c>. A session attempts a short notice
+    /// before closing. Defaults to 10 seconds. Nonpositive values disable it.
+    /// Changes apply to subsequent accepts.
     /// </summary>
     public TimeSpan HandshakeTimeout { get; set; } = TimeSpan.FromSeconds(10);
 

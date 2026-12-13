@@ -1,3 +1,6 @@
 offerEnable => reply=251
 offerDisable => reply=null us=WantYes
 receivedDo => reply=252 us=WantNo
+requestEnable => reply=253
+requestDisable => reply=254 him=WantNo
+receivedWill => reply=null him=No

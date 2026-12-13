@@ -29,25 +29,13 @@ public partial class ServerSession
     }
 
     /// <summary>
-    /// Asks the peer for its terminal-type list (RFC 1091: <c>SEND</c>,
-    /// then one <c>IS</c> per entry): an initial <c>SEND</c>, then another
-    /// <c>SEND</c> after every non-terminal answer (the reference
-    /// <c>request_ttype</c> per answer, sent by the read's flush so the
-    /// background pump cycles identically). Answers filed before this
-    /// request started are folded into the returned chain without
-    /// another <c>SEND</c>: each was already chased once on arrival,
-    /// and re-asking would solicit a duplicate past the real chain.
-    /// The returned list ends at the
-    /// first repeat: a reply equal to the first entry (cycle looped) or to
-    /// the previous entry terminates the list — both compared
-    /// case-sensitively, like the reference — as does an <c>MTTS</c>
-    /// capability vector in the third slot; the terminating duplicate is
-    /// excluded. Empty answers advance nothing (the next answer fills the
-    /// same slot). The answer arriving past slot <see cref="TerminalTypeLoopMax"/>
-    /// is recorded once in the overflow slot and the cycle stops there
-    /// (releasing the deferred environ request), so a peer that never
-    /// repeats is bounded and the last answer wins. Returns whatever arrived
-    /// when the timeout elapses (possibly empty).
+    /// Collects terminal types after WILL TTYPE, including answers already
+    /// received by the background reader. An empty answer ends the cycle
+    /// without adding an entry. A repeat of the first or previous entry
+    /// ends the cycle and is omitted from the result. Comparisons are
+    /// case-sensitive. A third-slot MTTS vector or an overflow entry
+    /// beyond <see cref="TerminalTypeLoopMax"/> also ends the cycle.
+    /// Returns the answers collected so far on timeout.
     /// </summary>
     /// <param name="timeout">The maximum time to wait for the full chain.</param>
     /// <param name="cancellationToken">A token to cancel the wait.</param>

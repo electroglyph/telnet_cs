@@ -1,1 +1,5 @@
-server WILL LOGOUT -> callback= [b'\xfb'] writes= []
+server WILL LOGOUT -> writes= ['fffe12'] closed= False
+server DO LOGOUT -> writes= [] closed= True
+client WILL LOGOUT -> ValueError: cannot recv WILL LOGOUT on client end
+client DO LOGOUT -> ValueError: cannot recv DO LOGOUT on client end (ignored).
+custom server WILL LOGOUT -> callback= [b'\xfb'] writes= []

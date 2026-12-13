@@ -214,13 +214,16 @@ switch (mode)
     }
     case "d6":
     {
-        // D6: a stale DO behind an outstanding disable is refused (RFC 1143
-        // queue); the reference forgets the withdrawal and resends DO.
         static string R(object? r) => r is null ? "null" : ((int)r).ToString();
         var ns = new NegotiationState();
         Console.WriteLine($"offerEnable => reply={R(ns.OfferEnable(3))}");
         Console.WriteLine($"offerDisable => reply={R(ns.OfferDisable(3))} us={ns[3].Us}");
         Console.WriteLine($"receivedDo => reply={R(ns.ReceivedDo(3, true))} us={ns[3].Us}");
+
+        var peer = new NegotiationState();
+        Console.WriteLine($"requestEnable => reply={R(peer.RequestEnable(3))}");
+        Console.WriteLine($"requestDisable => reply={R(peer.RequestDisable(3))} him={peer[3].Him}");
+        Console.WriteLine($"receivedWill => reply={R(peer.ReceivedWill(3, true))} him={peer[3].Him}");
         break;
     }
     case "d7":
@@ -316,7 +319,7 @@ switch (mode)
         Console.WriteLine($"count={res.Count} elapsedMs={sw.ElapsedMilliseconds} returned=True");
         break;
     }
-    default: Console.WriteLine("modes: negqueue read readS charsetSim clientSim synch slcdefaults nawsdefault negseq tspeed status snoop d6 d7 d14 d16 d18 d19 d20 msdparray"); break;
+    default: Console.WriteLine("modes: negqueue read readS charsetSim clientSim synch slcdefaults nawsdefault negseq tspeed status snoop d6 d7 d14 d16 d18 d19 d20 msdparray msdptable slcdefault slcisolate muddecode"); break;
 }
 
 file delegate List<(bool IsUserVar, string Name, string? Value)> ParseEnvironmentEntries(ReadOnlySpan<byte> payload, int maxEntries);

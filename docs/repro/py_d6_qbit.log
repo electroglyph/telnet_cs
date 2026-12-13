@@ -1,5 +1,6 @@
 WILL SGA -> True
 WONT SGA -> True
 DO after outstanding WONT -> no-raise writes= ['fffb03', 'fffc03']
+DO SGA -> True
 DONT SGA -> True
-WILL after DONT -> no-raise writes= ['fffe03', 'fffd03']
+WILL after DONT -> writes= ['fffd03', 'fffe03'] enabled= True

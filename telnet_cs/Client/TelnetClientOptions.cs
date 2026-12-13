@@ -8,13 +8,8 @@ using System.Security.Cryptography.X509Certificates;
 using System.Text;
 
 /// <summary>
-/// Per-instance client settings. Every member is optional: null (or zero
-/// for the window size) falls back to the corresponding static on
-/// <see cref="Client"/> (or the documented default), so existing code that
-/// only touches the statics behaves exactly as before.
-/// A record: <c>ConnectAsync</c> snapshots it with a compiler-generated
-/// <c>with</c>-clone, so newly added members flow automatically and can
-/// never be silently dropped by a manual field list.
+/// Client settings copied by <c>Client.ConnectAsync</c>.
+/// Update <see cref="Client.Settings"/> to change a connected client.
 /// </summary>
 public record TelnetClientOptions
 {
@@ -69,8 +64,9 @@ public record TelnetClientOptions
     public bool? EnableBell { get; set; }
 
     /// <summary>
-    /// Gets or sets the encoding for outbound strings and inbound decoding.
-    /// Defaults to UTF-8 like the reference client.
+    /// Defaults to UTF-8. Null selects Latin-1 reads until a SyncTERM
+    /// switch or CHARSET agreement. BINARY writes fall back to UTF-8.
+    /// Without BINARY, text writes require ASCII.
     /// </summary>
     public Encoding? TextEncoding { get; set; } = Encoding.UTF8;
 
@@ -134,14 +130,8 @@ public record TelnetClientOptions
     public string? SendLocation { get; set; }
 
     /// <summary>
-    /// Character sets offered in CHARSET REQUEST answers (RFC 2066), in
-    /// preference order. Defaults to UTF-8, LATIN1, US-ASCII like the
-    /// reference client. Empty answers REJECTED. Deliberately narrower
-    /// than <see cref="telnet_cs.Server.TelnetServerOptions.CharsetOffers"/> (the
-    /// server must match any peer request, the client only offers).
-    /// Settable (not init-only) like the rest of this bag, and re-seated
-    /// — never shared — by the <c>with</c>-clone in
-    /// <c>Client.ApplyOptions</c>.
+    /// Preferred names for outbound CHARSET requests. An empty list
+    /// disables requests. Selection from peer offers is independent.
     /// </summary>
     public IList<string> CharsetOffers { get; set; } = ["UTF-8", "LATIN1", "US-ASCII"];
 

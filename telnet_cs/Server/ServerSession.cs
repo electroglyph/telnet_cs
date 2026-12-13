@@ -102,10 +102,9 @@ public partial class ServerSession : TelnetSessionBase
 
     /// <summary>
     /// Initialises a new instance of the <see cref="ServerSession"/> class.
-    /// Unlike <see cref="Client"/>, no proactive negotiation is sent here:
-    /// the session emits the server opening preset (S2) or stays silent when
-    /// the preset is fully toggled off, so an accepted socket is never
-    /// surprised by client-role bytes.
+    /// The background reader starts immediately. Call
+    /// <see cref="SendOpeningPresetAsync"/> to initiate negotiation
+    /// when constructing a session directly.
     /// </summary>
     /// <param name="byteStream">The accepted connection's byte stream. Ownership transfers to this session.</param>
     /// <param name="options">The server settings. The reference is kept.</param>

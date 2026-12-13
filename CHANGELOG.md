@@ -5,6 +5,7 @@
 ### Fixed
 
 - Handle malformed DEFLATE Huffman trees as corrupt input in MCCP2/3 and MCCP4.
+- Correct the CHARSET, SGA and LOGOUT comparisons with telnetlib3 and update usage examples.
 
 ## [0.22.0] - 2026-12-12
 

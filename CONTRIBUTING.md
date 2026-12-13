@@ -1,14 +1,13 @@
-AI contributions accepted and encouraged!
+# Contributing
 
-All PRs should try their best to follow the C# best practices defined at csharp.md and AGENTS.md
+AI contributions are welcome. Follow the [project conventions](AGENTS.md)
+and [C# guidance](csharp.md). Keep comments accurate and explain why
+non-obvious behavior matters.
 
-Code comments should be detailed and accurate.
+- For a bug fix, include a minimal reproduction and explain the expected
+  behavior using an RFC, a specification or a known-good implementation.
+- For a feature, include comprehensive unit tests. Pin wire changes with
+  byte-exact tests and update the relevant usage guide.
+- Add a short [changelog](CHANGELOG.md) entry for each feature or fix.
 
-If your PR is a bugfix please provide the following:
-
-1. Minimal reproduction code which shows the problem
-2. Detailed reasoning for why this is the wrong thing, include references to one or more of the following: RFC, other specification document, or known-good implementation
-
-If your PR is a feature, please include the following:
-
-1. Comprehensive unit tests
+Run the [tests and formatting check](README.md#testing) before submitting.

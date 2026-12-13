@@ -1,20 +1,15 @@
 # Fuzz harness (`telnet_cs.Fuzz`, dev-only)
 
-Deterministic structure-aware fuzzer for the parser, session, client,
-codecs, and transports. It is a development tool, not a shipped surface:
-the test suite never references it (except the harness unit tests in
-`telnet_cs.Tests/Fuzz/`, which exercise the harnesses directly), and CI
-builds/tests only `telnet_cs.sln`.
-
-Run it with `dotnet run --project telnet_cs.Fuzz -- [options]`.
+The solution builds the fuzzer and runs its [unit tests](../telnet_cs.Tests/Fuzz/).
+Run the executable separately to generate inputs. It uses a deterministic
+seed and a per-iteration timeout (2 seconds by default).
 
 ## Modes
 
-`--list-modes` prints the harness names. Each mode drives one area with
-mutated inputs under a per-iteration hang guard: `parser`, `session`,
-`client`, `auth`, `codec`, `encoding`, `input`, `write`, `term`, `mccp`,
-`proto`, `accept`, `repl`, `request`, `tlssniff`, `caps`, `storm`
-(`both`/`all` combine them).
+The default `--mode both` runs `parser` and `session`. Use `--mode all`
+for every harness, or `--list-modes` to see individual names. Use
+`--seed` and `--iters` to reproduce a run (defaults 1 and 5000).
+`--rounds` sends multiple inputs to the same session or client.
 
 The `mccp` mode exercises the MCCP2/3 codecs. To check [MCCP4](mccp4.md)
 negotiation, streaming and shutdown, run the dedicated tests.
@@ -26,28 +21,26 @@ dotnet test telnet_cs.sln -c Release --filter "FullyQualifiedName~Mccp4"
 ## Useful invocations
 
 ```sh
-# Quick smoke over every harness (single worker, 5000 iterations default)
-dotnet run --project telnet_cs.Fuzz
+# Smoke test every harness
+dotnet run --project telnet_cs.Fuzz -c Release -- --mode all --iters 10
 
-# Focus the MCCP decompressor for 60 seconds on 8 workers
-dotnet run --project telnet_cs.Fuzz -- mccp --seconds 60 --jobs 8
+# Run the legacy MCCP harness on eight workers for up to 60 seconds
+dotnet run --project telnet_cs.Fuzz -c Release -- --mode mccp --seconds 60 --jobs 8
 
-# Replay one crashing input without saving artifacts
-dotnet run --project telnet_cs.Fuzz -- --input crashes/mccp-s1-i42.bin
+# Replay one saved input in the same harness without writing artifacts
+dotnet run --project telnet_cs.Fuzz -c Release -- --mode mccp --input crashes/mccp-s1-i42.bin
 ```
 
 ## Artifacts
 
-A crashing iteration saves `<out>/<mode>-s<seed>-i<iter>.bin` plus a `.txt`
-with the input bytes, hex dump, split points, exception, and minimized
-repro; a `summary.json` lands next to them. An iteration also fails on
-reply amplification (outbound bytes disproportionate to inbound) and on
-exceeding the absolute outbound cap, not just on exceptions. Re-run with
-the printed replay line to reproduce.
+By default the harness saves failing inputs under `crashes/`. Look for
+`<mode>-s<seed>-i<iter>.bin`, a text report with the exception, hex dump,
+split points and replay command, and a `.min.bin` file when minimization
+reduces the input. The run summary is in `summary.json`. Excessive reply
+amplification and the absolute output cap can also fail a run.
 
-## Ground truth
+## References
 
-Expected wire behavior comes from the vendored references: protocol
-notes in [`mud-protocols/`](mud-protocols/README.md) and the RFC texts in
-[`telnet-rfcs/`](telnet-rfcs/) (start with RFC 854/855/1143). The
-[`divergences.md`](divergences.md) lists known differences from telnetlib3 and the reference behavior for each.
+Check wire behavior against the [MUD protocols](mud-protocols/README.md)
+and [Telnet RFCs](telnet-rfcs/) (start with 854, 855 and 1143). The
+[comparison guide](divergences.md) lists known differences from telnetlib3 and the reference behavior for each.

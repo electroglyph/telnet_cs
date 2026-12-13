@@ -1,12 +1,4 @@
-"""D6: Q-bit collision handling — forget-and-resend vs RFC 1143 queue.
-
-Him-side: after our DONT, an inbound WILL makes truth resend DO immediately
-(forgetting the DONT); C# ReceivedWill in WantNo settles silently to No.
-Us-side race: WILL out, WONT out (outstanding), inbound DO. Truth stays
-silent only because the stale WILL-pending flag suppresses the re-WILL
-(and latches local False); C# answers the stale DO with WONT (refuse).
-Both directions pinned C#-side by NegotiationStateTests.
-"""
+"""D6: Compare both directions of an SGA withdrawal before agreement."""
 import sys
 import os
 from pathlib import Path
@@ -32,10 +24,11 @@ def main():
         print('DO after outstanding WONT -> RAISED', type(e).__name__, str(e)[:120])
 
     w2, t2, _ = make_writer(server=False, client=True)
+    print('DO SGA ->', w2.iac(DO, SGA))
     print('DONT SGA ->', w2.iac(DONT, SGA))
     try:
         feed(w2, IAC + WILL + SGA)
-        print('WILL after DONT -> no-raise writes=', writes_hex(t2))
+        print('WILL after DONT -> writes=', writes_hex(t2), 'enabled=', w2.remote_option.enabled(SGA))
     except Exception as e:
         print('WILL after DONT -> RAISED', type(e).__name__, str(e)[:120])
 

@@ -1,20 +1,17 @@
 # Client usage guide
 
-This guide covers telnet_cs 0.22.0.
-
-The client lives in the `telnet_cs.Client` namespace. The main type is
-`Client` (implements `IClient`); options are carried by the
-`TelnetClientOptions` record. Everything is async-only.
+Use `Client.ConnectAsync` for TCP and `Client.CreateAsync` for an existing
+`IByteStream`. Both return a disposable `Client` implementing `IClient`.
+The examples use telnet_cs 0.22.0.
 
 ## Connecting
 
 ```csharp
+using System.Text;
+using System.Text.RegularExpressions;
 using telnet_cs.Client;
+using telnet_cs.Protocol;
 
-// Plain TCP, 30 s default timeout.
-using var client = await Client.ConnectAsync("mud.example.com", 4000);
-
-// With options and cancellation.
 var options = new TelnetClientOptions
 {
     TerminalTypes = ["xterm-256color", "xterm"],
@@ -23,84 +20,72 @@ var options = new TelnetClientOptions
     WindowWidth = 100,
     WindowHeight = 40,
 };
-using var client2 = await Client.ConnectAsync(
-    "mud.example.com", 4000, options, cancellationToken, TimeSpan.FromSeconds(10));
+using var client = await Client.ConnectAsync(
+    "mud.example.com", 4000, options, timeout: TimeSpan.FromSeconds(10));
 ```
 
-`ConnectAsync` also does implicit TLS when `UseTls = true` (set `TlsHost`
-for SNI/validation, optionally `TlsValidationCallback`,
-`TlsClientCertificates`, `TlsProtocols`). There is no STARTTLS upgrade —
-TLS is negotiated before the first telnet byte.
+The default timeout is 30 seconds. For implicit TLS set `UseTls = true`.
+`TlsHost` sets the name for SNI and certificate validation. You can also
+set `TlsValidationCallback`, `TlsClientCertificates` and `TlsProtocols`.
+TLS starts before Telnet. There is no STARTTLS upgrade.
 
-For tests or custom transports, construct over an `IByteStream` directly:
-
-```csharp
-var client = await Client.CreateAsync(byteStream, TimeSpan.FromSeconds(5), cancellationToken);
-```
-
-The hermetic option is `telnet_cs.Transport.InMemoryPipe.Create()`, which
-returns two linked ends with no sockets — hand one to the client and the
-other to a `ServerSession`:
+For a custom transport, pass the stream directly. See the
+[in-memory example](server.md#testing-without-sockets) for both ends.
 
 ```csharp
-var (clientStream, serverStream) = InMemoryPipe.Create();
-using var client = await Client.CreateAsync(clientStream, TimeSpan.FromSeconds(5), cancellationToken);
+using var client = await Client.CreateAsync(byteStream, TimeSpan.FromSeconds(5), cancellationToken);
 ```
 
 ## Configuring answers
 
-The client answers option queries automatically from `Settings` on the read
-path — there are no polling getters for peer values. Set these before you
-start reading:
+`ConnectAsync` copies the options. To change a running client, update
+`client.Settings`. A client created with `CreateAsync` starts passive by
+default. Configure answers before the first read. Reads and negotiation
+waiters process incoming requests.
 
 | Setting | Answers |
 |---|---|
-| `TerminalType` / `TerminalTypes` | TTYPE `IS`, cycling the list per `SEND` (default `"unknown"`) |
-| `TerminalSpeed` | TSPEED `IS` `"<tx>,<rx>"` per RFC 1079 §4, validated not verbatim (trimmed, leading zeros stripped, two ASCII-digit parts required; malformed `SEND` gets no reply). Default `"38400,38400"` |
-| `WindowWidth` / `WindowHeight` | NAWS size, clamped to 0–65535; `0` is sent as-is (RFC 1073 "unspecified"), never probed from the console |
-| `EnvironmentUser`, `EnvironmentDisplay`, `EnvironmentUserVars` | ENVIRON `USER`/custom vars, plus auto `TERM`/`LANG`/`COLUMNS`/`LINES`/`COLORTERM` (`LANG` is `en_US.<WebName minus "-">`, `C` when `TextEncoding` is null). `DISPLAY` is never volunteered in `SB` answers (only spontaneous `INFO` carries it) |
-| `CharsetOffers` | CHARSET preference order (default `["UTF-8", "LATIN1", "US-ASCII"]`); an empty inbound offer list answers `REJECTED` (an empty own list only blocks outbound `REQUEST`s we send) |
-| `XDisplayLocation`, `SendLocation` | X-DISPLAY / SNDLOC answers |
-| `TextEncoding` | Decode charset plus BINARY-path encode charset (default UTF-8; null = legacy Latin-1; non-BINARY writes stay strict ASCII) and advertises `LANG=en_US.<WebName minus "-">` (`C` when null) |
+| `TerminalType` / `TerminalTypes` | TTYPE walks the list, repeats the last entry once, then restarts. A single name defaults to `unknown` |
+| `TerminalSpeed` | TSPEED uses transmit then receive (default `38400,38400`). The first two fields are trimmed and must contain ASCII digits. Leading zeros are stripped |
+| `WindowWidth` / `WindowHeight` | NAWS clamps each dimension to 0–65535. Zero (default) means unspecified |
+| `EnvironmentUser` / `EnvironmentUserVars` | ENVIRON can report USER and custom values alongside TERM, LANG, COLUMNS, LINES and COLORTERM |
+| `EnvironmentDisplay` | For spontaneous INFO updates. DISPLAY is omitted from automatic SEND replies |
+| `CharsetOffers` | Outbound CHARSET preferences default to UTF-8, LATIN1, US-ASCII. An empty list disables outbound requests. Incoming offers are selected independently |
+| `XDisplayLocation` / `SendLocation` | X-DISPLAY and SNDLOC answers |
+| `TextEncoding` | Defaults to UTF-8. LANG uses `en_US.` plus the encoding web name without hyphens, or `C` when the effective encoding is null |
 | `AllowRemoteEcho` | Retained for compatibility. The client always refuses inbound `DO ECHO` |
 | `AcceptMccp4` | Accept [MCCP4](mccp4.md) (option 88) from the server. Defaults off. Both directions refuse compression over TLS |
 | `OfferMccp4` | Offer outgoing MCCP4. Defaults off. Passive clients wait for the server offer or an explicit `OfferMccp4Async()` |
 | `EnableMccp4Zstd` | Allow Zstandard alongside deflate for MCCP4. Defaults on |
 | `EnableMccp` | Enable inbound MCCP2 and outbound MCCP3 independently of MCCP4. Defaults on. Compression is refused over TLS |
 | `AnswerAreYouThere` | Reply to inbound `IAC AYT` with the printable line `[yes]\r\n`. Defaults to off |
-| `EnableMudOptions` / `EnableComPort` | Agree MUD options (default off) / RFC 2217 framing (default on) |
-| `Log`, `IsWriteConsole`, `EnableBell` | Diagnostics, console echo, BEL setting (currently no effect — BEL arrives as data) |
+| `EnableGmcp` / `EnableZmp` | Both default on. ZMP uses `ZmpSupportedCommands` and `ZmpCheckHandler` for support queries |
+| `EnableMudOptions` | MSDP, MSSP, MSP, MXP, Aardwolf and ATCP default off |
+| `EnableComPort` | RFC 2217 framing defaults on |
+| `Log` / `IsWriteConsole` / `EnableBell` | Diagnostics and console output. BEL arrives as data regardless of `EnableBell` |
 
-Global process-wide defaults (`Client.TerminalType`, `Client.TerminalSpeed`,
-`Client.IsWriteConsole`) apply when the per-instance setting
-is left at its default; prefer `TelnetClientOptions`.
-`Client.Trace` is additive, not a fallback: client writes invoke both
-`Settings.Log` and `Client.Trace`, and per-read handler logs use
-`Settings.Log` only.
+`Client.TerminalType`, `Client.TerminalSpeed` and `Client.IsWriteConsole`
+provide process-wide defaults. Client write logs go to both `Settings.Log`
+and `Client.Trace`. Read handlers use `Settings.Log`.
 
-Spontaneous ENVIRON `INFO` updates ride the negotiated option, preferring
-`NEW_ENVIRON` when agreed (what reference peers `DO`) and falling back to
-`OLD_ENVIRON`.
+Spontaneous ENVIRON INFO updates prefer NEW-ENVIRON when agreed and
+fall back to OLD-ENVIRON.
 
 ## Reading and writing
 
 ```csharp
-// Plain read: 100 ms slice, "" on timeout/cancel/EOF — never throws for no data.
 string chunk = await client.ReadAsync();
-
-// Read until a prompt appears (remainder past the terminator is kept for the
-// next plain ReadAsync — don't mix the two styles on one stream carelessly).
 string prompt = await client.TerminatedReadAsync("login: ", TimeSpan.FromSeconds(5));
+string hp = await client.TerminatedReadAsync(new Regex(@"HP:\d+"), TimeSpan.FromSeconds(5));
 
-// Regex and multi-terminator overloads exist; millisecondSpin tunes the poll.
-string m = await client.TerminatedReadAsync(new Regex(@"HP:\d+"), TimeSpan.FromSeconds(5));
-
-await client.WriteLineAsync("look");          // + "\r\n" (RFC 854)
-// Explicit bare "\n" for odd peers: WriteLineAsync("look", Client.LegacyLineFeed)
-await client.WriteAsync(rawBytes);            // byte[] gets RFC 854 IAC doubling
+await client.WriteLineAsync("look"); // Appends CRLF
+await client.WriteAsync(rawBytes);   // Doubles literal IAC bytes
 await client.SendCommand(Commands.AreYouThere);
-await client.SendSynchAsync();                // TCP urgent DM (real sockets only)
 ```
+
+Read examples are alternatives. `ReadAsync()` waits up to 100 ms and can
+return `""` on timeout, cancellation or EOF. Reads serialize. The default
+`MillisecondReadDelay` is 16 ms.
 
 Terminated reads return text through the first match and keep suffix text
 in its original form for the next read. The overall timeout includes all
@@ -108,47 +93,61 @@ polling slices. `ReadExactlyAsync` counts UTF-16 code units, returns an
 empty string immediately for a zero count, and reports caller cancellation
 as `OperationCanceledException`.
 
-Incoming text is decoded incrementally across reads and finalized at EOF.
-CHARSET takes effect at the negotiation boundary. Subsequent text reads
-and BINARY text writes use the agreed encoding. The terminated-read limit
-counts UTF-16 units before the match. A split literal delimiter may extend
-past that limit. Regex reads need a complete match when the limit is exceeded.
+`MaxTerminatedReadChars` defaults to 65,536 UTF-16 units before the
+match (zero disables it). A split literal delimiter can extend past
+that limit. A regex must already match when the limit is exceeded.
+Terminated reads support multiple delimiters and throw `TimeoutException`
+on timeout, `OperationCanceledException` on cancellation and
+`InvalidOperationException` on overflow.
 
-Login is scripted explicitly (there is no login helper: prompts vary too
-much to match safely — any `:`-suffixed banner line is not a prompt):
+Text is decoded incrementally. With `TextEncoding = null`, reads use
+Latin-1 until a SyncTERM switch or CHARSET agreement. BINARY writes
+default to UTF-8 even when the setting is null. An agreed CHARSET takes
+over for reads and BINARY writes. Without local BINARY, non-ASCII text
+throws `EncoderFallbackException`. Pass `Client.LegacyLineFeed` as the
+second argument to `WriteLineAsync` for a bare LF.
+
+For login, match the actual prompts. Use TLS for credentials.
 
 ```csharp
 await client.TerminatedReadAsync("login: ", TimeSpan.FromSeconds(5));
-await client.WriteLineAsync("user");
+await client.WriteLineAsync(username);
 await client.TerminatedReadAsync("Password: ", TimeSpan.FromSeconds(5));
-await client.WriteLineAsync("secret");
+await client.WriteLineAsync(password);
 ```
 
-Enable options explicitly, then wait for agreement:
+## Negotiation and control commands
+
+`RequestEnableAsync` sends DO to the peer. Wait for its WILL with
+`local: false`. Use `local: true` for an option the client provides,
+such as window size. Repeated requests are suppressed while pending.
+An explicit request can retry a refused option.
 
 ```csharp
-await client.RequestEnableAsync(Options.WindowSize);
-bool naws = await client.WaitForOptionEnabledAsync(Options.WindowSize, local: true,
-    TimeSpan.FromSeconds(5));   // false on timeout (never throws)
-bool done = await client.WaitForNegotiationAsync(
-    s => s.IsEnabledByUs((int)Options.OldEnvironment), TimeSpan.FromSeconds(5));
-    // throws TimeoutException on a missed deadline
+await client.RequestEnableAsync(Options.SuppressGoAhead);
+bool agreed = await client.WaitForOptionEnabledAsync(
+    Options.SuppressGoAhead, local: false, timeout: TimeSpan.FromSeconds(5));
 ```
 
-On window resize, re-announce (there is no console-resize event in .NET —
-poll this yourself):
+`WaitForOptionEnabledAsync` returns false on timeout. The more general
+`WaitForNegotiationAsync` takes a predicate and throws `TimeoutException`.
+Both honor cancellation and preserve text read while waiting.
+
+Update the window dimensions when the terminal changes. The client
+sends only changed sizes and only after the server agrees to NAWS.
 
 ```csharp
+client.Settings.WindowWidth = 120;
+client.Settings.WindowHeight = 43;
 await client.RefreshWindowSizeAsync();
 ```
 
-`GoAheadReceived` fires on the read path for unsuppressed `GA`
-(RFC 858 turn-taking). `SendGaAsync` sends `IAC GA` unless our own `WILL`
-Suppress-GA holds (local side only; then it sends nothing and returns `false`).
-`SendTimingMarkAsync` does an RFC 860 round-trip. `SendEorAsync` sends `IAC EOR`
-only when the peer sent `DO EOR` (otherwise it sends nothing and returns `false`).
-`Dispose()` (or `using`) is the only close (`Client` is `IDisposable`, not
-`IAsyncDisposable`).
+- `GoAheadReceived` fires for unsuppressed GA. `SendGaAsync` returns
+  false when local SGA suppresses the command.
+- `SendTimingMarkAsync` sends a request. The reply is processed on read.
+- `SendEorAsync` returns false unless the peer has sent DO EOR.
+- `SendSynchAsync` sends urgent DM followed by in-band IAC DM.
+  It and `ReceiveUrgentAsync` require TCP urgent data support.
 
 ## Linemode and retro input
 
@@ -160,31 +159,17 @@ await client.ImportRemoteSpecialCharactersAsync();
 await client.ExportSpecialCharactersAsync();
 ```
 
-For client-side line editing, feed keystrokes through `LinemodeBuffer` (EC/EL/
-EW editing, TRAPSIG-to-`IAC` commands, forwardmask flush) and send the
-resulting `Data`. For retro endpoints, `InputFilter.CreateAtascii()` /
-`CreatePetscii()` translate sessions keymaps longest-first; call `Flush()`
-after the ~350 ms ESC delay to release a held lone `ESC`. A SyncTERM
-font-selection sequence auto-adopts its encoding for later reads (an
-explicit `TextEncoding` always wins; the sequence stays inert data on
-server sessions).
-`TelnetAccessories.Hexdump` renders wire bytes `hexdump -C` style for
-diagnostics, and `MttsCapabilities` decodes the MTTS bitvector from the
-third TTYPE answer.
+`LinemodeBuffer.Feed` handles character, line and word erasure, TRAPSIG
+and forward masks. Inspect the returned `Echo` and `Data` for each key.
+`InputFilter.CreateAtascii()` and `CreatePetscii()` translate the longest
+matching key sequence first. Call `Flush()` after the ESC delay (350 ms
+by default) to release a lone ESC.
 
-## Gotchas
-
-- Text is UTF-8 by default; Latin-1 applies only when
-  `Settings.TextEncoding` is explicitly null. `WriteLineAsync`
-  sends `"\r\n"` per RFC 854 (pass `Client.LegacyLineFeed` for bare `"\n"`).
-  Without agreed `BINARY`, non-ASCII writes throw
-  `EncoderFallbackException`.
-- Reads serialize; `MillisecondReadDelay` (default 16 ms) tunes the idle poll.
-- `SendSynchAsync` / `ReceiveUrgentAsync` need a real `TcpByteStream` and
-  throw `NotSupportedException` on fakes. Synch sends urgent DM followed by
-  in-band `IAC DM` to end discard mode.
-- Negotiation repeats are suppressed; refusals stick until you re-request
-  explicitly.
+SyncTERM font selection can change the client decoder only when
+`TextEncoding` is null and CHARSET has not selected an encoding.
+`TelnetAccessories.Hexdump` formats wire bytes. Use
+`MttsProtocol.TryParseBitvector` to parse a third TTYPE reply and
+`MttsCapabilities` to interpret the bits.
 
 ## References
 
