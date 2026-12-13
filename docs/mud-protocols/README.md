@@ -4,11 +4,12 @@
 
 | Guide | Protocol (option) | Specification |
 | --- | --- | --- |
-| [MCCP4](../mccp4.md) | MCCP4 — 88 | [Draft 05](https://www.last-outpost.com/LO/protocols/mccpx/draft-rahjiii-MCCPX-05.md) |
+| [MCCP4](../mccp4.md) | MCCP4 — 88 | MCCPX Draft 05 ([online](https://www.last-outpost.com/LO/protocols/mccpx/draft-rahjiii-MCCPX-05.md), [local copy](mccpx.md)) |
 
 The [MCCP4 codec](../../telnet_cs/Protocol/Mccp4Protocol.cs) negotiates
-Zstandard or zlib deflate independently for each direction. The draft
-is hosted externally.
+Zstandard or zlib deflate independently for each direction.
+The local copy preserves the original Markdown retrieved on 2026-12-12.
+The draft states no license and is included for reference only.
 
 ## Local reference copies
 
