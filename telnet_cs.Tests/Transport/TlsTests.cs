@@ -655,6 +655,37 @@ namespace telnet_cs.Tests
         }
 
         [Fact]
+        public async Task GetStream_ConcurrentFirstAccess_SharesBufferedRequest()
+        {
+            using var cert = CreateSelfSignedCert();
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            var (client, server) = await CreateTlsPairAsync(cert, cts.Token);
+            using (client)
+            using (server)
+            {
+                TaskCompletionSource start = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                async Task<INetworkStream> OpenAsync()
+                {
+                    await start.Task.WaitAsync(cts.Token);
+                    return server.GetStream();
+                }
+
+                var reader = OpenAsync();
+                var writer = OpenAsync();
+                start.SetResult();
+                var streams = await Task.WhenAll(reader, writer);
+                streams[0].Should().BeSameAs(streams[1]);
+
+                byte[] request = "hi"u8.ToArray();
+                await client.GetStream().WriteAsync(request, 0, request.Length, cts.Token);
+                server.ReceiveTimeout = 2000;
+                streams[0].ReadByte().Should().Be((int)'h');
+                server.Available.Should().BePositive();
+                streams[1].ReadByte().Should().Be((int)'i');
+            }
+        }
+
+        [Fact]
         public async Task TlsSocket_BurstBeyondDrainSize_DeliversAllBytesInOrder()
         {
             // A single write larger than the drain size (32 KiB): without the
