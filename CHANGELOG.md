@@ -8,6 +8,7 @@
 
 ### Fixed
 
+- Prevent TLS handshake read-ahead from hiding the first Telnet message and causing a read timeout.
 - Restore saved chunk boundaries when replaying single-input fuzz crashes.
 
 ## [0.22.1] - 2026-12-12

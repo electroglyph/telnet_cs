@@ -197,6 +197,60 @@ namespace telnet_cs.Tests
             await act.Should().ThrowAsync<InvalidOperationException>();
         }
 
+        // TLS 1.3 lets the client send application data with its Finished record.
+        private sealed class CoalescingStream(Socket socket) : System.Net.Sockets.NetworkStream(socket)
+        {
+            private readonly List<byte> _pending = [];
+            private bool _sentHello;
+
+            public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
+            {
+                if (!_sentHello)
+                {
+                    _sentHello = true;
+                    return base.WriteAsync(buffer, cancellationToken);
+                }
+
+                _pending.AddRange(buffer.Span);
+                return ValueTask.CompletedTask;
+            }
+
+            public ValueTask ReleaseAsync(CancellationToken cancellationToken) =>
+                base.WriteAsync(_pending.ToArray(), cancellationToken);
+        }
+
+        [Fact]
+        public async Task TerminatedReadAsync_TlsFinishedAndRequestArriveTogether_ReturnsFirstRequest()
+        {
+            using var cert = CreateSelfSignedCert();
+            using var server = new TelnetServer(0, new TelnetServerOptions
+            {
+                ServerCertificate = cert,
+                TlsProtocols = SslProtocols.Tls13,
+                DisableAllNegotiation = true,
+            });
+            server.Start();
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            var token = deadline.Token;
+            var accept = server.AcceptSessionAsync(token);
+            using Socket socket = new(SocketType.Stream, ProtocolType.Tcp);
+            await socket.ConnectAsync(IPAddress.Loopback, server.Port, token);
+            using CoalescingStream transport = new(socket);
+            using SslStream client = new(transport);
+            await client.AuthenticateAsClientAsync(new SslClientAuthenticationOptions
+            {
+                TargetHost = "localhost",
+                EnabledSslProtocols = SslProtocols.Tls13,
+                RemoteCertificateValidationCallback = (_, peer, _, _) => cert.Equals(peer),
+            }, token);
+            string request = $"{new string('A', 1024)}!";
+            await client.WriteAsync(Encoding.ASCII.GetBytes(request), token);
+            await transport.ReleaseAsync(token);
+            using var session = await accept;
+            string received = await session.TerminatedReadAsync("!", TimeSpan.FromSeconds(3), 1, token);
+            received.Should().Be(request);
+        }
+
         [Fact]
         public async Task TlsConnect_LoginRoundTrip()
         {

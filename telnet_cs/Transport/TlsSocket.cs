@@ -51,10 +51,12 @@ public sealed class TlsSocket : ISocket
         ArgumentNullException.ThrowIfNull(options);
 
 #pragma warning disable CA2000 // Ownership of the stream transfers to the TlsSocket on success; the catch releases it otherwise.
-        SslStream ssl = new(inner.RawStream, leaveInnerStreamOpen: false);
+        TlsHandshakeStream transport = new(inner.RawStream);
+        SslStream ssl = new(transport, leaveInnerStreamOpen: false);
         try
         {
             await ssl.AuthenticateAsClientAsync(options, cancellationToken).ConfigureAwait(false);
+            transport.Authenticated = true;
         }
         catch
         {
@@ -83,10 +85,12 @@ public sealed class TlsSocket : ISocket
         ArgumentNullException.ThrowIfNull(options);
 
 #pragma warning disable CA2000 // Ownership of the stream transfers to the TlsSocket on success; the catch releases it otherwise.
-        SslStream ssl = new(inner.RawStream, leaveInnerStreamOpen: false);
+        TlsHandshakeStream transport = new(inner.RawStream);
+        SslStream ssl = new(transport, leaveInnerStreamOpen: false);
         try
         {
             await ssl.AuthenticateAsServerAsync(options, cancellationToken).ConfigureAwait(false);
+            transport.Authenticated = true;
         }
         catch
         {
