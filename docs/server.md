@@ -2,7 +2,7 @@
 
 `TelnetServer` accepts connections. Each `ServerSession` shares the
 [client read and negotiation APIs](client.md#reading-and-writing) and
-runs a background reader. These examples use telnet_cs 0.22.0.
+runs a background reader. These examples use telnet_cs 0.22.1.
 
 ## Starting and accepting
 

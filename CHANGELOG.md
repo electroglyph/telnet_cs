@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.22.1] - 2026-12-12
+
 ### Fixed
 
 - Handle malformed DEFLATE Huffman trees as corrupt input in MCCP2/3 and MCCP4.
