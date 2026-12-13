@@ -2,7 +2,7 @@
 
 Use `Client.ConnectAsync` for TCP and `Client.CreateAsync` for an existing
 `IByteStream`. Both return a disposable `Client` implementing `IClient`.
-The examples use telnet_cs 0.22.1.
+The examples use telnet_cs 0.22.2.
 
 ## Connecting
 

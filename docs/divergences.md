@@ -1,6 +1,6 @@
 # Divergences from telnetlib3
 
-Compared telnet_cs 0.22.1 with a local telnetlib3 checkout reporting
+Compared telnet_cs 0.22.2 with a local telnetlib3 checkout reporting
 version 5.0.0 on 2026-12-12. The IDs are stable, so there are gaps.
 A Python writer exception describes a direct call. The receive loop can
 catch it, so it does not necessarily disconnect a session.
