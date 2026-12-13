@@ -26,6 +26,7 @@ public partial class ServerSession
             return null;
         }
 
+        bool send;
         bool preStored;
         using (await AcquireWireForRequestAsync(cancellationToken).ConfigureAwait(false))
         {
@@ -36,19 +37,23 @@ public partial class ServerSession
                     return null;
                 }
 
-                // An answer the pump filed before this request started
-                // satisfies it: still SEND (the peer answers again, filed
-                // unsolicited), but return the known value without waiting.
+                // Whichever path runs first supplies the initial SEND.
+                send = !tspeedProbePending;
+                tspeedProbeSent = true;
                 preStored = clientTerminalSpeed is not null;
                 if (!preStored)
                 {
-                    clientTerminalSpeed = null;
+                    tspeedProbePending = false;
                     expectingTerminalSpeed = true;
                 }
             }
         }
 
-        await SendSbAsync(Options.TerminalSpeed, [], cancellationToken).ConfigureAwait(false);
+        if (send)
+        {
+            await SendSbAsync(Options.TerminalSpeed, [], cancellationToken).ConfigureAwait(false);
+        }
+
         if (preStored)
         {
             lock (collectorLock)

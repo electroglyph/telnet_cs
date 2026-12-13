@@ -300,6 +300,7 @@ public partial class ServerSession
         {
             // No expecting gate: the reference stores TSPEED answers
             // even when unsolicited.
+            tspeedProbePending = false;
             expectingTerminalSpeed = false;
             clientTerminalSpeed = TerminalSpeedProtocol.Validate(rawText);
             return true;

@@ -313,6 +313,7 @@ public partial class ServerSession
             {
                 // Same WILL-triggered probe for the terminal speed.
                 tspeedProbeSent = true;
+                tspeedProbePending = true;
                 sendTspeedProbe = true;
             }
 

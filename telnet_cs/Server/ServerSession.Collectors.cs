@@ -53,10 +53,10 @@ public partial class ServerSession
     // this too).
     private bool advancedNegotiationSent;
     private bool ttypeProbeSent;
-    // Like the TTYPE probe above, but for the options the session asks
-    // about without a public requester: SB TSPEED SEND on WILL TSPEED and
-    // SB XDISPLOC SEND on WILL XDISPLOC, each latched to fire once.
+    // The first TSPEED SEND covers the WILL probe. An explicit caller
+    // can take over waiting for a probe the background reader sent.
     private bool tspeedProbeSent;
+    private bool tspeedProbePending;
     private bool xdisplayProbeSent;
     // A non-terminal TTYPE answer owed a follow-up SEND (the reference
     // request_ttype per answer): counted when solicited answers arrive

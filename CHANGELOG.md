@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Share one TSPEED SEND when an explicit terminal-speed request overlaps the server's automatic probe.
+
 ## [0.22.3] - 2026-12-12
 
 ### Fixed

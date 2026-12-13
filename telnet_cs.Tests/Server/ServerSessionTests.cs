@@ -1022,18 +1022,13 @@ namespace telnet_cs.Tests
         [Fact]
         public async Task RequestTerminalSpeedAsync_SecondCallWhileOutstanding_ReturnsNullWithSingleSend()
         {
-            // Port of test_request_tspeed_and_charset_pending_branches TSPEED
-            // half: a second request while one is outstanding returns null.
-            // Peer WILL agreement adds the WILL-triggered probe, so at least
-            // the requester's SEND is present (single-active still holds for
-            // the requesters themselves).
             using ScriptedStream stream = new();
             using var session = NewSession(stream);
             var first = session.RequestTerminalSpeedAsync(TimeSpan.FromMilliseconds(300));
             var second = session.RequestTerminalSpeedAsync(TimeSpan.FromMilliseconds(300));
             (await first).Should().BeNull();
             (await second).Should().BeNull();
-            CountSubsequence(OutboundBytes(stream), [255, 250, 32, 1]).Should().BeGreaterThanOrEqualTo(1);
+            CountSubsequence(OutboundBytes(stream), [255, 250, 32, 1, 255, 240]).Should().Be(1);
         }
 
         [Fact]

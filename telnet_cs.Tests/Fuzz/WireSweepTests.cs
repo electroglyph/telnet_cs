@@ -131,19 +131,31 @@ public sealed class WireSweepTests
         }
     }
 
-    [Fact]
-    public async Task RequestTerminalSpeedAsync_PendingRequest_ConsumesReplyOnce()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RequestTerminalSpeedAsync_PendingRequest_ConsumesReplyOnce(bool waitForProbe)
     {
         using ScriptedStream stream = new();
         using CancellationTokenSource guard = new(TimeSpan.FromSeconds(5));
         using ServerSession session = new(stream, guard.Token);
         session.Negotiation.ReceivedWill(32, true);
-        var pending = session.RequestTerminalSpeedAsync(TimeSpan.FromSeconds(4), guard.Token);
         byte[] request = [255, 250, 32, 1, 255, 240];
-        while (!stream.ByteWrites.Any(frame => frame.SequenceEqual(request)))
+        async Task WaitForSendAsync()
         {
-            await Task.Delay(1, guard.Token);
+            while (!stream.ByteWrites.Any(frame => frame.SequenceEqual(request)))
+            {
+                await Task.Delay(1, guard.Token);
+            }
         }
+
+        if (waitForProbe)
+        {
+            await WaitForSendAsync();
+        }
+
+        var pending = session.RequestTerminalSpeedAsync(TimeSpan.FromSeconds(4), guard.Token);
+        await WaitForSendAsync();
 
         Assert.Null(await session.RequestTerminalSpeedAsync(TimeSpan.FromSeconds(1), guard.Token));
         stream.Enqueue(255, 250, 32, 0, 57, 54, 48, 48, 44, 57, 54, 48, 48, 255, 240);
